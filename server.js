@@ -59,9 +59,6 @@ const BIG = ['top|t=all', 'top|t=year', 'top|t=month', 'new|', 'hot|', 'controve
 const SMALL = ['top|t=week', 'top|t=day', 'rising|'];
 // In Vorlagen-Subreddits gezielt nur Beitraege mit der Markierung "Template" suchen
 const SEARCH = ['new', 'top', 'relevance', 'comments'].map((x) => 'search|q=flair%3ATemplate&restrict_sr=1&t=all&sort=' + x);
-function redditLists(sub) {
-  return [...(/template/i.test(sub) ? shuffle(SEARCH.slice()) : []), ...shuffle(BIG.slice()), ...shuffle(SMALL.slice())];
-}
 // Bilder eines Beitrags: direktes Bild oder alle Bilder einer Galerie
 function picsOf(d) {
   const out = [];
@@ -78,28 +75,45 @@ function picsOf(d) {
   }
   return out;
 }
-async function fetchReddit(r, sub, want) {
-  const out = [];
-  try {
-    for (const l of redditLists(sub)) {
-      const key = sub + '|' + l, [p, q] = l.split('|');
-      for (let n = 0; n < 10 && r.cursors[key] !== null && out.length < want; n++) {
-        const j = await getJson(`https://www.reddit.com/r/${sub}/${p}.json?limit=100&raw_json=1&${q}&after=${r.cursors[key] || ''}`);
-        for (const c of j.data.children) for (const u of picsOf(c.data)) if (!r.imgSet.has(u)) out.push(u);
-        r.cursors[key] = j.data.after || null;
+// Pro Abruf wird ein zufaelliger Subreddit und eine zufaellige Liste gewaehlt.
+// Ergebnis: Map Subreddit -> neue Bild-Adressen.
+async function fetchReddit(r, subs, want) {
+  const out = new Map();
+  let total = 0, errors = 0;
+  const listsFor = (sub) => [...(/template/i.test(sub) ? SEARCH : []), ...BIG, ...BIG, ...SMALL]
+    .filter((l) => r.cursors[sub + '|' + l] !== null);
+  for (let reqs = 0; reqs < 14 && total < want && errors < 3; reqs++) {
+    const live = subs.filter((x) => !r.deadSub[x] && listsFor(x).length);
+    if (!live.length) break;
+    const sub = live[crypto.randomInt(live.length)], ls = listsFor(sub);
+    const l = ls[crypto.randomInt(ls.length)], key = sub + '|' + l, [p, q] = l.split('|');
+    try {
+      const j = await getJson(`https://www.reddit.com/r/${sub}/${p}.json?limit=100&raw_json=1&${q}&after=${r.cursors[key] || ''}`);
+      for (const c of j.data.children) for (const u of picsOf(c.data)) {
+        if (r.imgSet.has(u)) continue;
+        if (!out.has(sub)) out.set(sub, new Set());
+        if (!out.get(sub).has(u)) { out.get(sub).add(u); total++; }
       }
-      if (out.length >= want) break;
-    }
-  } catch (e) { /* weiter mit Ersatzquelle */ }
-  if (!out.length) {
-    for (const s of sub.split('+').slice(0, 5)) {
-      try {
-        const j = await getJson(`https://meme-api.com/gimme/${s}/50`);
-        for (const m of j.memes || []) if (!m.nsfw && /\.(jpe?g|png|webp)$/i.test(m.url) && !/request/i.test(m.title || '')) out.push(m.url);
-      } catch (e) { /* naechste */ }
+      r.cursors[key] = j.data.after || null;
+      errors = 0;
+    } catch (e) {
+      errors++;
+      if (/HTTP 40[34]/.test(e.message)) r.deadSub[sub] = 1;
     }
   }
-  return shuffle([...new Set(out)]).slice(0, want);
+  if (!total) {
+    for (const sub of shuffle(subs.slice()).slice(0, 6)) {
+      try {
+        const j = await getJson(`https://meme-api.com/gimme/${sub}/50`);
+        for (const m of j.memes || []) {
+          if (m.nsfw || !/\.(jpe?g|png|webp)$/i.test(m.url) || /request/i.test(m.title || '')) continue;
+          if (!out.has(sub)) out.set(sub, new Set());
+          out.get(sub).add(m.url);
+        }
+      } catch (e) { /* naechster */ }
+    }
+  }
+  return out;
 }
 
 /* ---------- Raum ---------- */
@@ -107,7 +121,7 @@ function makeRoom() {
   const r = {
     code: newCode(), players: [], host: null, phase: 'lobby',
     set: { family: true, adult: false, goal: 7, tv: false }, tvs: new Set(),
-    images: [], src: [], gone: new Set(), packs: new Map(), cursors: {},
+    images: [], src: [], gone: new Set(), packs: new Map(), cursors: {}, deadSub: {},
     imgSet: new Set(), imgQueue: [], imgDiscard: [], custom: [],
     cards: [], deck: [], discard: [],
     round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
@@ -324,23 +338,23 @@ const H = {
   addImages(ws, m, r, p) {
     if (p.id !== r.host || !Array.isArray(m.urls)) return;
     const n = addImages(r, m.urls.slice(0, 2000), m.source);
-    send(ws, { t: 'info', msg: n ? `${n} neue Bilder geladen.` : 'Keine neuen Bilder dabei.' });
+    if (!m.quiet) send(ws, { t: 'info', msg: n ? `${n} neue Bilder geladen.` : 'Keine neuen Bilder dabei.' });
     push(r);
   },
   async fetchImages(ws, m, r, p) {
     if (p.id !== r.host) return;
     try {
-      let urls, name = 'Imgflip';
-      if (m.source === 'imgflip') urls = await fetchImgflip();
-      else if (m.source === 'memegen') { urls = await fetchMemegen(); name = 'Memegen'; }
+      let n = 0;
+      if (m.source === 'imgflip') { const u = await fetchImgflip(); if (rooms.has(r.code)) n = addImages(r, u, 'Imgflip'); }
+      else if (m.source === 'memegen') { const u = await fetchMemegen(); if (rooms.has(r.code)) n = addImages(r, u, 'Memegen'); }
       else {
-        const sub = String(m.sub || '');
-        if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return err(ws, 'Ungültiger Subreddit-Name.');
-        urls = await fetchReddit(r, sub, Math.min(parseInt(m.want, 10) || 100, 800));
-        name = 'r/' + sub;
+        const subs = [...new Set(String(m.sub || '').split('+').filter((x) => /^[A-Za-z0-9_]{2,30}$/.test(x)))].slice(0, 80);
+        if (!subs.length) return err(ws, 'Ungültiger Subreddit-Name.');
+        const got = await fetchReddit(r, subs, Math.min(parseInt(m.want, 10) || 100, 800));
+        if (!rooms.has(r.code)) return;
+        for (const [sub, set] of got) n += addImages(r, shuffle([...set]), 'r/' + sub);
       }
       if (!rooms.has(r.code)) return;
-      const n = addImages(r, urls, name);
       send(ws, { t: 'info', msg: n ? `${n} neue Bilder geladen.` : 'Keine neuen Bilder gefunden.' });
       push(r);
     } catch (e) {
@@ -373,7 +387,7 @@ const H = {
   },
   clearImages(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
-    r.images = []; r.src = []; r.gone = new Set(); r.packs = new Map(); r.cursors = {};
+    r.images = []; r.src = []; r.gone = new Set(); r.packs = new Map(); r.cursors = {}; r.deadSub = {};
     r.imgSet = new Set(); r.imgQueue = []; r.imgDiscard = [];
     push(r);
   },

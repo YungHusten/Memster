@@ -53,6 +53,8 @@ button:disabled{opacity:.4}
 .star{right:4px}.star.on{color:var(--acc)}.del{left:4px;color:var(--bad)}
 .bigwrap{position:relative}.bigwrap .star{top:16px;right:8px;width:44px;height:44px;line-height:44px;font-size:22px}
 body.tv .star{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips button{flex:none}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>div{max-width:536px;margin:0 auto}
 .status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
@@ -95,7 +97,24 @@ body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
 var LS = 'memster-seat', LSTV = 'memster-tv';
 var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
 var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
-var SUB_BLANK = 'MemeTemplatesOfficial+blankmemetemplates', SUB_DONE = 'memes+ich_iel';
+// Vorauswahlen fuer Reddit. Jede ist eine Liste von Subreddits; pro Abruf wird zufaellig daraus gezogen.
+var PRESETS = [
+  ['Leere Vorlagen', ['MemeTemplatesOfficial', 'blankmemetemplates']],
+  ['Bilder ohne Text', ['hmmm', 'reactionpics', 'photoshopbattles', 'blursedimages', 'wtfstockphotos', 'AnimalsBeingDerps']],
+  ['Familie', ['wholesomememes', 'memes', 'funny', 'aww', 'AdviceAnimals', 'AnimalsBeingDerps']],
+  ['Tiere', ['AnimalsBeingDerps', 'AnimalsBeingJerks', 'aww', 'cats', 'WhatsWrongWithYourDog', 'Catmemes']],
+  ['Deutsch', ['ich_iel', 'deutschememes', 'wasletztepreis']],
+  ['Klassiker', ['memes', 'meme', 'me_irl', 'meirl', 'AdviceAnimals', 'funny']],
+  ['Nerd', ['ProgrammerHumor', 'HistoryMemes', 'sciencememes', 'mathmemes', 'gaming']],
+  ['Schräg', ['blursedimages', 'cursedimages', 'hmmm', 'comedyheaven', 'surrealmemes']],
+  ['Derb (ab 18)', ['dankmemes', 'HolUp', 'shitposting', 'okbuddyretard', 'ImFinnaGoToHell', 'OkBrudiMongo', '2meirl4meirl']]
+];
+(function () {
+  var all = [];
+  PRESETS.forEach(function (p) { p[1].forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); }); });
+  PRESETS.push(['🎲 Zufall aus allem', all]);
+})();
+var SUB_BLANK = PRESETS[0][1].join('+'), deadSub = {};
 var redditNote = '';
 var subVal = SUB_BLANK, wantVal = 100, seenUrls = {}, cursors = {};
 var favs = [];
@@ -203,33 +222,54 @@ function picsOf(d) {
   }
   return out;
 }
-function loadReddit(sub, want) {
-  sub = sub.replace(/\s+/g, '').replace(/^\/?r\//i, '').replace(/,/g, '+');
-  if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return toast('Subreddit-Namen prüfen (z. B. memes+ich_iel)', true);
+function loadReddit(text, want) {
+  var subs = [];
+  text.replace(/\s+/g, '').replace(/,/g, '+').split('+').forEach(function (x) {
+    x = x.replace(/^\/?r\//i, '');
+    if (/^[A-Za-z0-9_]{2,30}$/.test(x) && subs.indexOf(x) < 0) subs.push(x);
+  });
+  if (!subs.length) return toast('Subreddit-Namen prüfen (z. B. memes+ich_iel)', true);
   busy = true; redditNote = ''; render();
-  var out = [], failed = false;
-  var order = (/template/i.test(sub) ? mix(SEARCH.slice()) : []).concat(mix(BIG.slice()), mix(SMALL.slice()));
-  function pageOf(l, n) {
-    var key = sub + '|' + l, pq = l.split('|');
-    if (cursors[key] === null || out.length >= want || n >= 10) return Promise.resolve();
-    return getJson('https://www.reddit.com/r/' + sub + '/' + pq[0] + '.json?limit=100&raw_json=1&' + pq[1] + '&after=' + (cursors[key] || '')).then(function (j) {
-      j.data.children.forEach(function (c) {
-        picsOf(c.data).forEach(function (u) { if (!seenUrls[u]) { seenUrls[u] = 1; out.push(u); } });
+  var out = {}, total = 0, reqs = 0, errors = 0, gone = [];
+  function listsFor(sub) {
+    return (/template/i.test(sub) ? SEARCH : []).concat(BIG, BIG, SMALL).filter(function (l) { return cursors[sub + '|' + l] !== null; });
+  }
+  // Jeder Abruf: zufaelliger Subreddit, zufaellige Liste, dort an der zuletzt gelesenen Stelle weiter
+  function step() {
+    if (total >= want || reqs >= 14 || errors >= 3) return Promise.resolve();
+    var live = subs.filter(function (x) { return !deadSub[x] && listsFor(x).length; });
+    if (!live.length) return Promise.resolve();
+    var sub = live[Math.floor(Math.random() * live.length)], ls = listsFor(sub);
+    var l = ls[Math.floor(Math.random() * ls.length)], key = sub + '|' + l, pq = l.split('|');
+    reqs++;
+    return fetch('https://www.reddit.com/r/' + sub + '/' + pq[0] + '.json?limit=100&raw_json=1&' + pq[1] + '&after=' + (cursors[key] || '')).then(function (r) {
+      if (r.status === 403 || r.status === 404) { deadSub[sub] = 1; gone.push(sub); return; }
+      if (!r.ok) throw new Error(r.status);
+      return r.json().then(function (j) {
+        j.data.children.forEach(function (c) {
+          picsOf(c.data).forEach(function (u) {
+            if (seenUrls[u]) return;
+            seenUrls[u] = 1; total++;
+            (out[sub] = out[sub] || []).push(u);
+          });
+        });
+        cursors[key] = j.data.after || null;
+        errors = 0;
       });
-      cursors[key] = j.data.after || null;
-      return pageOf(l, n + 1);
-    });
+    }).catch(function () { errors++; }).then(step);
   }
-  function list(k) {
-    if (k >= order.length || out.length >= want) return Promise.resolve();
-    return pageOf(order[k], 0).then(function () { return list(k + 1); });
-  }
-  list(0).catch(function () { failed = true; }).then(function () {
-    if (out.length) {
-      if (failed) redditNote = 'Reddit hat nach ' + out.length + ' Bildern gebremst. Eine Minute warten und noch mal tippen, dann geht es an derselben Stelle weiter.';
-      send({ t: 'addImages', source: 'r/' + sub, urls: mix(out).slice(0, want) });
-    } else if (failed) send({ t: 'fetchImages', source: 'reddit', sub: sub, want: want });
-    else { busy = false; toast('Hier gibt es gerade nichts Neues mehr – anderen Subreddit probieren.', true); render(); }
+  step().then(function () {
+    var names = Object.keys(out);
+    if (!names.length && errors) return send({ t: 'fetchImages', source: 'reddit', sub: subs.join('+'), want: want });
+    names.forEach(function (sub) { send({ t: 'addImages', quiet: true, source: 'r/' + sub, urls: mix(out[sub]) }); });
+    busy = false;
+    var note = [];
+    if (errors >= 3) note.push('Reddit hat gebremst. Eine Minute warten und noch mal tippen.');
+    if (gone.length) note.push('Nicht erreichbar: ' + gone.map(function (x) { return 'r/' + x; }).join(', ') + '.');
+    redditNote = note.join(' ');
+    if (total) toast(total + ' Bilder aus ' + names.length + ' Subreddit' + (names.length > 1 ? 's' : '') + ' geladen.');
+    else toast('Hier gibt es gerade nichts Neues – andere Auswahl probieren.', true);
+    render();
   });
 }
 
@@ -278,13 +318,16 @@ function imagePanel() {
   var sub = el('input', { value: subVal, autocomplete: 'off', autocapitalize: 'none', oninput: function () { subVal = this.value; } });
   var want = el('select', { onchange: function () { wantVal = +this.value; } });
   [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, selected: n === wantVal, text: n + ' Bilder' })); });
+  var chips = el('div', { class: 'chips' });
+  PRESETS.forEach(function (p) {
+    var v = p[1].join('+');
+    chips.appendChild(el('button', { class: 'sec mini' + (subVal === v ? ' on' : ''), text: p[0], onclick: function () { subVal = v; render(); } }));
+  });
   return el('div', { class: 'panel' },
     el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden (ca. 100)', disabled: busy, onclick: loadImgflip }),
     el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Memegen laden (ca. 250)', disabled: busy, onclick: loadMemegen }),
-    el('p', { class: 'dim small', text: 'Reddit: Vorauswahl antippen oder eigene Subreddits eintragen (mit + verbinden). Jeder Klick holt neue, zufällig gemischte Bilder – so oft du willst. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
-    el('div', { class: 'row' },
-      el('button', { class: 'sec mini' + (subVal === SUB_BLANK ? ' on' : ''), text: 'Leere Vorlagen', onclick: function () { subVal = SUB_BLANK; render(); } }),
-      el('button', { class: 'sec mini' + (subVal === SUB_DONE ? ' on' : ''), text: 'Fertige Memes', onclick: function () { subVal = SUB_DONE; render(); } })),
+    el('p', { class: 'dim small', text: 'Reddit: Auswahl antippen oder eigene Subreddits eintragen (mit + verbinden). Jeder Klick zieht zufällig aus den Subreddits der Auswahl und holt jedes Mal andere Bilder. Von Reddit als nicht jugendfrei markierte Beiträge werden immer ausgefiltert.' }),
+    chips,
     el('div', { class: 'row' }, sub, want),
     el('button', { class: 'sec', text: busy ? 'Lade …' : 'Zufällige Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(subVal, wantVal); } }),
     redditNote ? el('p', { class: 'small', style: 'color:var(--acc)', text: redditNote }) : null,
