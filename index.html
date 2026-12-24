@@ -100,14 +100,12 @@ var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
 // Vorauswahlen fuer Reddit. Jede ist eine Liste von Subreddits; pro Abruf wird zufaellig daraus gezogen.
 var PRESETS = [
   ['Leere Vorlagen', ['MemeTemplatesOfficial', 'blankmemetemplates']],
-  ['Bilder ohne Text', ['hmmm', 'reactionpics', 'photoshopbattles', 'blursedimages', 'wtfstockphotos', 'AnimalsBeingDerps']],
-  ['Familie', ['wholesomememes', 'memes', 'funny', 'aww', 'AdviceAnimals', 'AnimalsBeingDerps']],
-  ['Tiere', ['AnimalsBeingDerps', 'AnimalsBeingJerks', 'aww', 'cats', 'WhatsWrongWithYourDog', 'Catmemes']],
-  ['Deutsch', ['ich_iel', 'deutschememes', 'wasletztepreis']],
-  ['Klassiker', ['memes', 'meme', 'me_irl', 'meirl', 'AdviceAnimals', 'funny']],
-  ['Nerd', ['ProgrammerHumor', 'HistoryMemes', 'sciencememes', 'mathmemes', 'gaming']],
-  ['Schräg', ['blursedimages', 'cursedimages', 'hmmm', 'comedyheaven', 'surrealmemes']],
-  ['Derb (ab 18)', ['dankmemes', 'HolUp', 'shitposting', 'okbuddyretard', 'ImFinnaGoToHell', 'OkBrudiMongo', '2meirl4meirl']]
+  ['Reaktionen', ['reactionpics', 'wtfstockphotos', 'photoshopbattles']],
+  ['Schräge Fotos', ['hmmm', 'blursedimages', 'cursedimages', 'photoshopbattles', 'wtfstockphotos']],
+  ['Tiere', ['AnimalsBeingDerps', 'AnimalsBeingJerks', 'WhatsWrongWithYourDog', 'cats', 'rarepuppers']],
+  ['Pannen', ['Wellthatsucks', 'mildlyinfuriating', 'CrappyDesign', 'onejob', 'NotMyJob']],
+  ['Familie', ['aww', 'rarepuppers', 'AnimalsBeingDerps', 'photoshopbattles']],
+  ['Derb (ab 18)', ['cursedimages', 'awfuleverything', 'trashy', 'WTF', 'Wellthatsucks']]
 ];
 (function () {
   var all = [];
@@ -228,7 +226,7 @@ function loadReddit(text, want) {
     x = x.replace(/^\/?r\//i, '');
     if (/^[A-Za-z0-9_]{2,30}$/.test(x) && subs.indexOf(x) < 0) subs.push(x);
   });
-  if (!subs.length) return toast('Subreddit-Namen prüfen (z. B. memes+ich_iel)', true);
+  if (!subs.length) return toast('Subreddit-Namen prüfen (z. B. hmmm+reactionpics)', true);
   busy = true; redditNote = ''; render();
   var out = {}, total = 0, reqs = 0, errors = 0, gone = [];
   function listsFor(sub) {
