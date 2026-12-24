@@ -69,6 +69,8 @@ body.tv .star{display:none}
 .hist .prompt{font-size:16px;padding:12px}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>div{max-width:536px;margin:0 auto}
+.bar .row{gap:8px}.bar .row button{padding:10px 8px;min-height:44px;font-size:15px}
+.bar .row:empty{display:none}
 .status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
 .big{font-size:20px;font-weight:700;text-align:center;padding:28px 12px}
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#fff;color:#111;padding:10px 16px;border-radius:10px;font-weight:600;z-index:30;max-width:90%;text-align:center}
@@ -324,6 +326,7 @@ function render() {
   var ae = document.activeElement, fid = ae && ae.id && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ? ae.id : null, s0 = null, s1 = null;
   if (fid) { try { s0 = ae.selectionStart; s1 = ae.selectionEnd; } catch (e) {} }
   app.textContent = '';
+  document.body.style.paddingBottom = '';
   ['.bar', '.sheet', '.tvx'].forEach(function (q) { var n = document.querySelector(q); if (n) n.parentNode.removeChild(n); });
   var isTv = !!(S && S.you === null);
   document.body.className = isTv ? 'tv' : '';
@@ -337,7 +340,11 @@ function render() {
 function setBar() {
   var inner = el('div');
   for (var i = 0; i < arguments.length; i++) if (arguments[i]) inner.appendChild(arguments[i]);
-  if (inner.childNodes.length) document.body.appendChild(el('div', { class: 'bar' }, inner));
+  if (!inner.childNodes.length) return;
+  var bar = el('div', { class: 'bar' }, inner);
+  document.body.appendChild(bar);
+  // so viel Platz lassen, wie die Leiste wirklich hoch ist, damit das unterste Bild frei scrollbar bleibt
+  document.body.style.paddingBottom = (bar.offsetHeight + 24) + 'px';
 }
 function nameOf(id) {
   for (var i = 0; i < S.players.length; i++) if (S.players[i].id === id) return S.players[i].name;
@@ -643,7 +650,6 @@ function game() {
     if (!chosen) sel = null;
     var what = text ? 'Sätze' : 'Memes';
     if (judge && S.solo) {
-      add(el('div', { class: 'status', text: 'Testspiel allein: Du legst selbst und kürst danach.' }));
       if (!S.played && S.special !== 'blind') add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
     } else if (judge) {
       add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' ' + what + ' liegen.' }));
@@ -653,7 +659,7 @@ function game() {
       add(el('div', { class: 'status', text: (S.jokerSet ? '🃏 Joker gesetzt. ' : '') + 'Liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
     }
     var canPlay = (!judge || S.solo) && !S.played;
-    var jokerBtn = canPlay && S.joker ? el('button', { class: 'sec' + (jokerOn ? ' on' : ''), text: jokerOn ? '🃏 Joker ist gesetzt – zählt doppelt' : '🃏 Joker setzen (1× pro Spiel, zählt doppelt)', onclick: function () { jokerOn = !jokerOn; render(); } }) : null;
+    var jokerBtn = canPlay && S.joker ? el('button', { class: 'sec' + (jokerOn ? ' on' : ''), text: jokerOn ? '🃏 Joker gesetzt' : '🃏 Joker (zählt doppelt)', onclick: function () { jokerOn = !jokerOn; render(); } }) : null;
     if (canPlay && S.finale) add(el('p', { class: 'small', style: 'color:var(--acc)', text: 'Finale! Dir fehlt ein Punkt, dafür hast du ein Bild weniger.' }));
     if (text) {
       if (canPlay) {
@@ -670,9 +676,11 @@ function game() {
       add(grid);
       setBar(
         canPlay ? el('button', { text: 'Dieses Meme legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel, joker: jokerOn }); sel = null; jokerOn = false; } }) : null,
-        jokerBtn,
-        S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen (1× pro Runde, Ersatz nächste Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
+        el('div', { class: 'row' }, jokerBtn,
+          S.tossed ? null : el('button', { class: 'sec', text: '🗑 Wegwerfen', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } })));
+      add(el('p', { class: 'dim small', text: (S.joker && canPlay ? 'Joker: einmal pro Spiel, der Sieg zählt dann doppelt. ' : '') + (S.tossed ? '' : 'Wegwerfen: ein Bild pro Runde, Ersatz kommt zur nächsten Runde.') }));
     }
+    if (judge && S.solo) add(el('p', { class: 'dim small center', text: 'Testspiel allein: Du legst selbst und kürst danach.' }));
   } else if (S.phase === 'judge') {
     var allOpen = S.shown >= S.table.length;
     // worauf sich Grossansicht und Reaktionen beziehen: gewaehlte bzw. angetippte Karte, sonst die zuletzt aufgedeckte
