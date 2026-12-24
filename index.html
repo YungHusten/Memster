@@ -186,17 +186,25 @@ setInterval(function () { if (ws && ws.readyState === 1) ws.send('{"t":"ping"}')
 function getJson(url) {
   return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
 }
-function loadImgflip() {
+// Leere Meme-Vorlagen aus zwei freien Sammlungen (Imgflip und Memegen) in einem Rutsch
+function loadTemplates() {
   busy = true; render();
-  getJson('https://api.imgflip.com/get_memes')
-    .then(function (j) { send({ t: 'addImages', source: 'Imgflip', urls: j.data.memes.map(function (m) { return m.url; }) }); })
-    .catch(function () { send({ t: 'fetchImages', source: 'imgflip' }); });
-}
-function loadMemegen() {
-  busy = true; render();
-  getJson('https://api.memegen.link/templates')
-    .then(function (j) { send({ t: 'addImages', source: 'Memegen', urls: j.map(function (t) { return t.blank; }).filter(Boolean) }); })
-    .catch(function () { send({ t: 'fetchImages', source: 'memegen' }); });
+  var total = 0, pending = 2;
+  function done() {
+    if (--pending) return;
+    busy = false;
+    if (total) toast(total + ' Vorlagen geladen.');
+    render();
+  }
+  function one(url, pickUrls, fallback) {
+    getJson(url).then(function (j) {
+      var urls = pickUrls(j);
+      total += urls.length;
+      send({ t: 'addImages', quiet: true, source: 'Vorlagen', urls: urls });
+    }).catch(function () { send({ t: 'fetchImages', source: fallback }); }).then(done);
+  }
+  one('https://api.imgflip.com/get_memes', function (j) { return j.data.memes.map(function (m) { return m.url; }); }, 'imgflip');
+  one('https://api.memegen.link/templates', function (j) { return j.map(function (t) { return t.blank; }).filter(Boolean); }, 'memegen');
 }
 // Reddit: zufaellig gemischte Listen, pro Liste wird gemerkt, wie weit schon gelesen ist.
 // Jeder Klick holt deshalb neue, zufaellig gemischte Bilder.
@@ -322,8 +330,7 @@ function imagePanel() {
     chips.appendChild(el('button', { class: 'sec mini' + (subVal === v ? ' on' : ''), text: p[0], onclick: function () { subVal = v; render(); } }));
   });
   return el('div', { class: 'panel' },
-    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden (ca. 100)', disabled: busy, onclick: loadImgflip }),
-    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Memegen laden (ca. 250)', disabled: busy, onclick: loadMemegen }),
+    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen laden (ca. 350)', disabled: busy, onclick: loadTemplates }),
     el('p', { class: 'dim small', text: 'Reddit: Auswahl antippen oder eigene Subreddits eintragen (mit + verbinden). Jeder Klick zieht zufällig aus den Subreddits der Auswahl und holt jedes Mal andere Bilder. Von Reddit als nicht jugendfrei markierte Beiträge werden immer ausgefiltert.' }),
     chips,
     el('div', { class: 'row' }, sub, want),

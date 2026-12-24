@@ -345,8 +345,8 @@ const H = {
     if (p.id !== r.host) return;
     try {
       let n = 0;
-      if (m.source === 'imgflip') { const u = await fetchImgflip(); if (rooms.has(r.code)) n = addImages(r, u, 'Imgflip'); }
-      else if (m.source === 'memegen') { const u = await fetchMemegen(); if (rooms.has(r.code)) n = addImages(r, u, 'Memegen'); }
+      if (m.source === 'imgflip') { const u = await fetchImgflip(); if (rooms.has(r.code)) n = addImages(r, u, 'Vorlagen'); }
+      else if (m.source === 'memegen') { const u = await fetchMemegen(); if (rooms.has(r.code)) n = addImages(r, u, 'Vorlagen'); }
       else {
         const subs = [...new Set(String(m.sub || '').split('+').filter((x) => /^[A-Za-z0-9_]{2,30}$/.test(x)))].slice(0, 80);
         if (!subs.length) return err(ws, 'Ungültiger Subreddit-Name.');
