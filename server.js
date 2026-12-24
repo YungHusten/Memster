@@ -123,13 +123,13 @@ const newStats = () => ({ first: 0, last: 0, slow: 0, toss: 0, given: 0, got: {}
 function makeRoom() {
   const r = {
     code: newCode(), players: [], host: null, phase: 'lobby',
-    set: { family: true, adult: false, goal: 7, tv: false, timer: 0, twist: true }, tvs: new Set(),
+    set: { family: true, adult: false, goal: 7, tv: false, timer: 0, twist: true, special: true }, tvs: new Set(),
     images: [], src: [], gone: new Set(), packs: new Map(), cursors: {}, deadSub: {},
     imgSet: new Set(), imgQueue: [], imgDiscard: [],
     cards: [], deck: [], discard: [],
     round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
     mode: 'img', center: null, jokers: new Set(), shown: 0, history: [], titles: null,
-    forceText: false, lastText: false, streakPid: null, streakN: 0, timerH: null, deadline: 0,
+    force: null, lastText: false, special: null, steal: new Map(), streakPid: null, streakN: 0, timerH: null, deadline: 0,
     idle: Date.now(),
   };
   rooms.set(r.code, r);
@@ -169,10 +169,13 @@ function view(r, p) {
     sizes: { family: FAMILY.length, adult: ADULT.length }, emoji: EMOJI, timers: TIMERS,
     left: r.deadline ? Math.max(0, r.deadline - Date.now()) : 0,
     round: r.round, judge: r.judge, solo: solo(r), mode: r.mode,
-    caption: text || r.caption === null ? null : r.cards[r.caption],
+    // Blindflug: der Satz bleibt verdeckt, bis alle gelegt haben
+    caption: text || r.caption === null || (r.special === 'blind' && r.phase === 'play') ? null : r.cards[r.caption],
+    special: r.special, stolen: p && r.steal.get(p.id) || null,
     center: text && r.center !== null ? r.images[r.center] : null,
     tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
     hand: p ? p.hand.map((id) => ({ id, url: r.images[id] })) : [],
+    stolenId: p && r.steal.get(p.id) ? r.steal.get(p.id).got : null,
     played: p ? r.subs.has(p.id) : false,
     joker: p ? !!p.joker : false, jokerSet: p ? r.jokers.has(p.id) : false,
     finale: p ? r.phase !== 'lobby' && handSize(r, p) < HAND : false,
@@ -298,13 +301,36 @@ function startRound(r) {
   for (const p of r.players) fill(r, p);
   // Umgedrehte Runde: ein Bild liegt in der Mitte, alle tippen einen Satz dazu.
   // Ab und zu von selbst (nie zweimal hintereinander) oder vom Gastgeber angesetzt.
-  let text = r.forceText || (r.set.twist && r.round >= 2 && !r.lastText && crypto.randomInt(5) === 0);
+  // Sonderrunden: Blindflug (Satz verdeckt) und Diebstahl (jeder klaut dem Nachbarn ein Bild).
+  let kind = r.force;
+  if (!kind && r.round >= 2 && !r.lastText) {
+    const opts = [...(r.set.twist ? ['text'] : []), ...(r.set.special ? ['blind', 'steal'] : [])];
+    if (opts.length && crypto.randomInt(4) === 0) kind = opts[crypto.randomInt(opts.length)];
+  }
+  let text = kind === 'text';
   if (text) { const c = drawImg(r); if (c === undefined) text = false; else r.center = c; }
-  r.forceText = false; r.lastText = text; r.mode = text ? 'text' : 'img';
+  r.force = null; r.mode = text ? 'text' : 'img';
+  r.special = !text && (kind === 'blind' || kind === 'steal') ? kind : null;
+  r.steal = new Map();
+  if (r.special === 'steal' && !doSteal(r)) r.special = null;
+  r.lastText = text || !!r.special;
   if (!text) nextCaption(r);
   r.round++;
   r.phase = 'play';
   armTimer(r);
+}
+// Diebstahl: jeder Mitspieler zieht gleichzeitig ein zufaelliges Bild aus der Hand seines linken Nachbarn
+function doSteal(r) {
+  const alone = solo(r);
+  const ps = r.players.filter((p) => p.ws && (alone || p.id !== r.judge) && p.hand.length);
+  if (ps.length < 2) return false;
+  const taken = ps.map((p) => p.hand.splice(crypto.randomInt(p.hand.length), 1)[0]);
+  ps.forEach((p, i) => {
+    const from = (i + ps.length - 1) % ps.length, to = (i + 1) % ps.length;
+    p.hand.push(taken[from]);
+    r.steal.set(p.id, { got: taken[from], from: ps[from].name, lost: r.images[taken[i]], to: ps[to].name });
+  });
+  return true;
 }
 function waiting(r) {
   const alone = solo(r);
@@ -322,7 +348,7 @@ function toLobby(r) {
   clearTimer(r);
   r.phase = 'lobby'; r.round = 0; r.judge = null; r.caption = null; r.tossed = new Set();
   r.subs = new Map(); r.table = []; r.winner = null; r.over = false;
-  r.mode = 'img'; r.center = null; r.jokers = new Set(); r.shown = 0; r.forceText = false; r.lastText = false;
+  r.mode = 'img'; r.center = null; r.jokers = new Set(); r.shown = 0; r.force = null; r.lastText = false; r.special = null; r.steal = new Map();
   for (const p of r.players) { p.score = 0; p.hand = []; p.ready = false; }
 }
 function removePlayer(r, p) {
@@ -434,7 +460,7 @@ const H = {
   },
   settings(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
-    r.set.family = !!m.family; r.set.adult = !!m.adult; r.set.twist = !!m.twist;
+    r.set.family = !!m.family; r.set.adult = !!m.adult; r.set.twist = !!m.twist; r.set.special = !!m.special;
     const g = parseInt(m.goal, 10);
     if (g >= 3 && g <= 20) r.set.goal = g;
     const t = parseInt(m.timer, 10);
@@ -569,10 +595,11 @@ const H = {
     armTimer(r);
     push(r);
   },
-  forceText(ws, m, r, p) {
-    if (p.id !== r.host || r.phase === 'lobby' || r.phase === 'countdown') return;
-    r.forceText = true;
-    send(ws, { t: 'info', msg: 'Die nächste Runde wird umgedreht.' });
+  force(ws, m, r, p) {
+    const names = { text: 'umgedreht', blind: 'ein Blindflug', steal: 'ein Diebstahl' };
+    if (p.id !== r.host || r.phase === 'lobby' || r.phase === 'countdown' || !names[m.kind]) return;
+    r.force = m.kind;
+    send(ws, { t: 'info', msg: 'Die nächste Runde wird ' + names[m.kind] + '.' });
   },
   flip(ws, m, r, p) {
     if (r.phase !== 'judge' || p.id !== r.judge || r.shown >= r.table.length) return;

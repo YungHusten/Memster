@@ -516,10 +516,11 @@ function lobby() {
   }
   add(el('h2', { text: 'Spielart' }), el('div', { class: 'panel' }, modeSwitch()));
 
-  function saveSet() { send({ t: 'settings', family: fam.checked, adult: adu.checked, goal: goal.value, timer: timer.value, twist: twist.checked }); }
+  function saveSet() { send({ t: 'settings', family: fam.checked, adult: adu.checked, goal: goal.value, timer: timer.value, twist: twist.checked, special: special.checked }); }
   var fam = el('input', { type: 'checkbox', checked: S.set.family, onchange: saveSet });
   var adu = el('input', { type: 'checkbox', checked: S.set.adult, onchange: saveSet });
   var twist = el('input', { type: 'checkbox', checked: S.set.twist, onchange: saveSet });
+  var special = el('input', { type: 'checkbox', checked: S.set.special, onchange: saveSet });
   var goal = el('select', { onchange: saveSet });
   [3, 5, 7, 10, 15].forEach(function (g) { goal.appendChild(el('option', { value: g, selected: g === S.set.goal, text: g + ' Punkte zum Sieg' })); });
   var timer = el('select', { onchange: saveSet });
@@ -529,6 +530,7 @@ function lobby() {
     el('label', { class: 'tog' }, adu, el('span', { text: 'Derb, ab 18 (' + S.sizes.adult + ' Sätze)' })),
     goal, timer,
     el('label', { class: 'tog' }, twist, el('span', { text: 'Ab und zu eine umgedrehte Runde (Bild liegt, alle tippen einen Satz)' })),
+    el('label', { class: 'tog' }, special, el('span', { text: 'Ab und zu eine Sonderrunde (Blindflug: Satz verdeckt. Diebstahl: jeder klaut dem Nachbarn ein Bild)' })),
     el('p', { class: 'dim small', text: 'Immer dabei: ein Joker pro Spiel (zählt doppelt) und das Finale (einen Punkt vor dem Sieg gibt es ein Bild weniger). Läuft die Zeit ab, wird ein zufälliges Bild gelegt.' })));
 
   add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), imagePanel(), favButton());
@@ -561,7 +563,12 @@ function sheet() {
     else box.appendChild(el('button', { class: 'sec', text: 'Bilder nachladen oder verwalten', onclick: function () { menuImgs = true; render(); } }));
     box.appendChild(el('h2', { text: 'Gastgeber' }));
     box.appendChild(modeSwitch());
-    box.appendChild(el('button', { class: 'sec', text: 'Nächste Runde umgedreht spielen', onclick: function () { menu = false; send({ t: 'forceText' }); render(); } }));
+    box.appendChild(el('p', { class: 'dim small', text: 'Nächste Runde als:' }));
+    var fr = el('div', { class: 'row' });
+    [['text', 'Umgedreht'], ['blind', 'Blindflug'], ['steal', 'Diebstahl']].forEach(function (k) {
+      fr.appendChild(el('button', { class: 'sec mini', text: k[1], onclick: function () { menu = false; send({ t: 'force', kind: k[0] }); render(); } }));
+    });
+    box.appendChild(fr);
     if (S.phase !== 'result') box.appendChild(el('button', { class: 'sec', text: 'Runde überspringen', onclick: function () { menu = false; send({ t: 'next' }); } }));
     box.appendChild(el('button', { class: 'sec', text: 'Spiel beenden (zur Lobby)', onclick: function () { if (confirm('Spiel wirklich beenden?')) { menu = false; send({ t: 'toLobby' }); } } }));
   }
@@ -623,6 +630,10 @@ function game() {
     if (S.phase === 'play') add(el('div', { class: 'status', text: 'Umgedrehte Runde: Das Bild liegt, ihr schreibt den Satz dazu.' }));
     if (S.center && (!tvMode || S.phase === 'play')) add(big(S.center));
   } else if (S.caption) add(el('div', { class: 'prompt', text: S.caption }));
+  else if (S.special === 'blind') add(el('div', { class: 'prompt', text: '🙈 Blindflug! Der Satz wird erst beim Aufdecken gezeigt. Leg auf gut Glück.' }));
+  if (S.special === 'steal' && S.phase === 'play') add(el('div', { class: 'status', text: '🦝 Diebstahl! ' + (S.stolen
+    ? 'Du hast ' + S.stolen.from + ' ein Bild geklaut (markiert), ' + S.stolen.to + ' hat dir eins geklaut.'
+    : 'Alle Mitspieler haben ihrem Nachbarn ein Bild geklaut.') }));
 
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
@@ -633,10 +644,10 @@ function game() {
     var what = text ? 'Sätze' : 'Memes';
     if (judge && S.solo) {
       add(el('div', { class: 'status', text: 'Testspiel allein: Du legst selbst und kürst danach.' }));
-      if (!S.played) add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
+      if (!S.played && S.special !== 'blind') add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
     } else if (judge) {
       add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' ' + what + ' liegen.' }));
-      add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
+      if (S.special !== 'blind') add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
       if (done) add(el('button', { class: 'sec', text: 'Nicht länger warten – aufdecken', onclick: function () { send({ t: 'reveal' }); } }));
     } else if (S.played && !S.solo) {
       add(el('div', { class: 'status', text: (S.jokerSet ? '🃏 Joker gesetzt. ' : '') + 'Liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
@@ -650,11 +661,11 @@ function game() {
         setBar(el('button', { id: 'go', text: 'Satz abschicken', disabled: !textVal.trim(), onclick: function () { send({ t: 'play', text: textVal, joker: jokerOn }); textVal = ''; jokerOn = false; } }), jokerBtn);
       }
     } else if (canPlay || !S.tossed) {
-      add(el('h2', { text: canPlay ? 'Deine Memes – welches passt zum Satz?' : 'Deine Memes – eins darfst du noch wegwerfen' }));
+      add(el('h2', { text: canPlay ? (S.special === 'blind' ? 'Deine Memes – leg eins auf gut Glück' : 'Deine Memes – welches passt zum Satz?') : 'Deine Memes – eins darfst du noch wegwerfen' }));
       if (chosen) add(big(chosen.url));
       var grid = el('div', { class: 'grid' });
       S.hand.forEach(function (c) {
-        grid.appendChild(tile(c.url, sel === c.id ? 'sel' : '', null, function () { sel = c.id; render(); }));
+        grid.appendChild(tile(c.url, sel === c.id ? 'sel' : '', S.stolen && c.id === S.stolenId ? '🦝 geklaut von ' + S.stolen.from : null, function () { sel = c.id; render(); }));
       });
       add(grid);
       setBar(
@@ -755,12 +766,12 @@ function tv() {
     add(col);
     return;
   }
-  if (!text) col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
+  if (!text) col.appendChild(el('div', { class: 'prompt', text: S.caption || (S.special === 'blind' ? '🙈 Blindflug! Der Satz wird erst beim Aufdecken gezeigt.' : '') }));
   var mid = el('div', { class: 'tvmid' });
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
     var done = players.filter(function (p) { return p.done; }).length;
-    var st = el('div', { class: 'status', text: (text ? 'Umgedrehte Runde: Schreibt den Satz zum Bild! ' : 'Legt euer bestes Meme! ') + done + ' von ' + players.length + ' liegen.' });
+    var st = el('div', { class: 'status', text: (text ? 'Umgedrehte Runde: Schreibt den Satz zum Bild! ' : S.special === 'steal' ? '🦝 Diebstahl! Jeder hat dem Nachbarn ein Bild geklaut. ' : S.special === 'blind' ? 'Legt ein Meme auf gut Glück! ' : 'Legt euer bestes Meme! ') + done + ' von ' + players.length + ' liegen.' });
     if (text && S.center) mid.appendChild(el('div', { class: 'tvsplit' }, el('div', { class: 'tvimg' }, el('img', { src: S.center, referrerpolicy: 'no-referrer', alt: '' })), el('div', { class: 'tvside' }, st)));
     else mid.appendChild(st);
   } else if (text) {
