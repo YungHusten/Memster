@@ -117,14 +117,19 @@ async function fetchReddit(r, subs, want) {
 }
 
 /* ---------- Raum ---------- */
+const EMOJI = ['😂', '💀', '🤨', '🔥', '😬', '👏'];
+const TIMERS = [0, 20, 30, 45, 60, 90, 120];
+const newStats = () => ({ first: 0, last: 0, slow: 0, toss: 0, given: 0, got: {}, jokerWin: 0, jokerFail: 0, streak: 0, skips: 0 });
 function makeRoom() {
   const r = {
     code: newCode(), players: [], host: null, phase: 'lobby',
-    set: { family: true, adult: false, goal: 7, tv: false }, tvs: new Set(),
+    set: { family: true, adult: false, goal: 7, tv: false, timer: 0, twist: true }, tvs: new Set(),
     images: [], src: [], gone: new Set(), packs: new Map(), cursors: {}, deadSub: {},
-    imgSet: new Set(), imgQueue: [], imgDiscard: [], custom: [],
+    imgSet: new Set(), imgQueue: [], imgDiscard: [],
     cards: [], deck: [], discard: [],
     round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
+    mode: 'img', center: null, jokers: new Set(), shown: 0, history: [], titles: null,
+    forceText: false, lastText: false, streakPid: null, streakN: 0, timerH: null, deadline: 0,
     idle: Date.now(),
   };
   rooms.set(r.code, r);
@@ -134,27 +139,55 @@ const online = (r) => r.players.filter((p) => p.ws);
 // allein im Raum (zum Testen): der einzige Spieler legt und richtet selbst
 const solo = (r) => online(r).length === 1;
 const byId = (r, id) => r.players.find((p) => p.id === id);
+const cleanText = (c, max) => String(c == null ? '' : c).replace(/\s+/g, ' ').trim().slice(0, max);
+// Finale: wer einen Punkt vor dem Sieg steht, bekommt ein Bild weniger
+const handSize = (r, p) => HAND - (r.set.goal > 1 && p.score >= r.set.goal - 1 ? 1 : 0);
+
+/* Zeitschaltung: Startzaehler und Zeitlimit pro Runde */
+function clearTimer(r) {
+  if (r.timerH) clearTimeout(r.timerH);
+  r.timerH = null; r.deadline = 0;
+}
+function setTimer(r, ms, fn) {
+  clearTimer(r);
+  r.deadline = Date.now() + ms;
+  r.timerH = setTimeout(() => {
+    r.timerH = null; r.deadline = 0;
+    if (!rooms.has(r.code)) return;
+    try { fn(); } catch (e) { console.error(e); }
+    if (rooms.has(r.code)) push(r);
+  }, ms);
+}
 
 function view(r, p) {
   const open = r.phase === 'judge' || r.phase === 'result';
+  const text = r.mode === 'text';
   return {
     t: 'state', code: r.code, phase: r.phase, you: p ? p.id : null, host: r.host, tvs: r.tvs.size,
-    players: r.players.map((q) => ({ id: q.id, name: q.name, score: q.score, on: !!q.ws, done: r.subs.has(q.id) })),
-    set: r.set, imgs: live(r), packs: [...r.packs], custom: r.custom.length,
-    sizes: { family: FAMILY.length, adult: ADULT.length },
-    round: r.round, judge: r.judge, solo: solo(r), caption: r.caption === null ? null : r.cards[r.caption],
+    players: r.players.map((q) => ({ id: q.id, name: q.name, score: q.score, on: !!q.ws, done: r.subs.has(q.id), ready: !!q.ready })),
+    set: r.set, imgs: live(r), packs: [...r.packs], custom: r.players.reduce((n, q) => n + q.sentences.length, 0),
+    sizes: { family: FAMILY.length, adult: ADULT.length }, emoji: EMOJI, timers: TIMERS,
+    left: r.deadline ? Math.max(0, r.deadline - Date.now()) : 0,
+    round: r.round, judge: r.judge, solo: solo(r), mode: r.mode,
+    caption: text || r.caption === null ? null : r.cards[r.caption],
+    center: text && r.center !== null ? r.images[r.center] : null,
     tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
     hand: p ? p.hand.map((id) => ({ id, url: r.images[id] })) : [],
     played: p ? r.subs.has(p.id) : false,
+    joker: p ? !!p.joker : false, jokerSet: p ? r.jokers.has(p.id) : false,
+    finale: p ? r.phase !== 'lobby' && handSize(r, p) < HAND : false,
+    sentences: p ? p.sentences : [],
     shown: r.shown || 0,
     table: open ? r.table.map((s, i) => {
-      // noch nicht aufgedeckte Bilder verraten nichts
+      // noch nicht aufgedeckte Karten verraten nichts
       if (r.phase === 'judge' && i >= r.shown) return { hidden: true };
-      const o = { url: r.images[s.card] };
+      const o = text ? { text: s.card } : { url: r.images[s.card] };
+      if (r.jokers.has(s.pid)) o.joker = true;
       if (r.phase === 'result') { const q = byId(r, s.pid); o.name = q ? q.name : '?'; o.win = s.pid === r.winner; }
       return o;
     }) : null,
     winner: r.winner, over: r.over,
+    history: r.over ? r.history : null, titles: r.over ? r.titles : null,
   };
 }
 function push(r) {
@@ -162,7 +195,12 @@ function push(r) {
   for (const p of r.players) if (p.ws) send(p.ws, view(r, p));
   if (r.tvs.size) { const v = view(r, null); for (const t of r.tvs) send(t, v); }
 }
+function bcast(r, o) {
+  for (const p of r.players) if (p.ws) send(p.ws, o);
+  for (const t of r.tvs) send(t, o);
+}
 function dropRoom(r) {
+  clearTimer(r);
   for (const t of r.tvs) { send(t, { t: 'gone' }); t.tvRoom = null; }
   rooms.delete(r.code);
 }
@@ -196,6 +234,7 @@ function dropImages(r, ids) {
       p.hand = keep;
       while (lost-- > 0) { const c = drawImg(r); if (c === undefined) break; p.hand.push(c); }
     }
+    if (r.center !== null && r.gone.has(r.center) && r.phase === 'play') { const c = drawImg(r); r.center = c === undefined ? null : c; }
   }
   return n;
 }
@@ -216,7 +255,8 @@ function drawImg(r) {
   }
 }
 function fill(r, p) {
-  while (p.hand.length < HAND) {
+  const want = handSize(r, p);
+  while (p.hand.length < want) {
     const c = drawImg(r);
     if (c === undefined) break;
     p.hand.push(c);
@@ -228,9 +268,24 @@ function nextCaption(r) {
   const c = r.deck.pop();
   r.caption = c === undefined ? null : c;
 }
+function armTimer(r) {
+  if (r.set.timer > 0) setTimer(r, r.set.timer * 1000 * (r.mode === 'text' ? 2 : 1), () => timeUp(r));
+  else clearTimer(r);
+}
+// Zeit abgelaufen: wer noch nichts gelegt hat, bekommt ein zufaelliges Bild von der Hand gelegt
+function timeUp(r) {
+  if (r.phase !== 'play') return;
+  for (const p of waiting(r)) {
+    p.st.slow++;
+    if (r.mode === 'img' && p.hand.length) r.subs.set(p.id, p.hand.splice(crypto.randomInt(p.hand.length), 1)[0]);
+  }
+  if (!reveal(r)) startRound(r);
+}
 function startRound(r) {
-  for (const s of r.subs.values()) r.imgDiscard.push(s);
-  r.subs = new Map(); r.table = []; r.winner = null; r.tossed = new Set();
+  clearTimer(r);
+  for (const s of r.subs.values()) if (typeof s === 'number') r.imgDiscard.push(s);
+  if (r.center !== null) { r.imgDiscard.push(r.center); r.center = null; }
+  r.subs = new Map(); r.table = []; r.winner = null; r.tossed = new Set(); r.jokers = new Set(); r.shown = 0;
   const on = online(r);
   if (on.length < 1) { toLobby(r); return; }
   // naechster Richter in Sitzreihenfolge, der online ist
@@ -241,30 +296,39 @@ function startRound(r) {
   }
   r.judge = r.players[i].id;
   for (const p of r.players) fill(r, p);
-  nextCaption(r);
+  // Umgedrehte Runde: ein Bild liegt in der Mitte, alle tippen einen Satz dazu.
+  // Ab und zu von selbst (nie zweimal hintereinander) oder vom Gastgeber angesetzt.
+  let text = r.forceText || (r.set.twist && r.round >= 2 && !r.lastText && crypto.randomInt(5) === 0);
+  if (text) { const c = drawImg(r); if (c === undefined) text = false; else r.center = c; }
+  r.forceText = false; r.lastText = text; r.mode = text ? 'text' : 'img';
+  if (!text) nextCaption(r);
   r.round++;
   r.phase = 'play';
+  armTimer(r);
 }
 function waiting(r) {
   const alone = solo(r);
-  return online(r).filter((p) => (alone || p.id !== r.judge) && !r.subs.has(p.id) && p.hand.length);
+  return online(r).filter((p) => (alone || p.id !== r.judge) && !r.subs.has(p.id) && (r.mode === 'text' || p.hand.length));
 }
 function reveal(r) {
   if (!r.subs.size) return false;
+  clearTimer(r);
   r.table = shuffle([...r.subs].map(([pid, card]) => ({ pid, card })));
   r.shown = 0; // der Richter deckt einzeln auf
   r.phase = 'judge';
   return true;
 }
 function toLobby(r) {
+  clearTimer(r);
   r.phase = 'lobby'; r.round = 0; r.judge = null; r.caption = null; r.tossed = new Set();
   r.subs = new Map(); r.table = []; r.winner = null; r.over = false;
-  for (const p of r.players) { p.score = 0; p.hand = []; }
+  r.mode = 'img'; r.center = null; r.jokers = new Set(); r.shown = 0; r.forceText = false; r.lastText = false;
+  for (const p of r.players) { p.score = 0; p.hand = []; p.ready = false; }
 }
 function removePlayer(r, p) {
   r.players = r.players.filter((q) => q !== p);
   r.imgDiscard.push(...p.hand);
-  if (r.subs.has(p.id)) { r.imgDiscard.push(r.subs.get(p.id)); r.subs.delete(p.id); }
+  if (r.subs.has(p.id)) { const s = r.subs.get(p.id); if (typeof s === 'number') r.imgDiscard.push(s); r.subs.delete(p.id); }
   if (!r.players.length) { dropRoom(r); return; }
   if (r.host === p.id) r.host = (online(r)[0] || r.players[0]).id;
   afterLeave(r, p.id);
@@ -272,7 +336,48 @@ function removePlayer(r, p) {
 function afterLeave(r, pid) {
   if (r.phase === 'lobby') return;
   if (online(r).length < 1) { toLobby(r); return; }
-  if (r.phase === 'play' && r.judge !== pid && !waiting(r).length) reveal(r);
+  if (r.phase === 'countdown') { checkReady(r); return; }
+  if (r.phase === 'play' && r.judge !== pid && !waiting(r).length && r.subs.size) reveal(r);
+}
+// Spielstart: nach dem Startzaehler oder sobald alle "Fertig" gedrueckt haben
+function checkReady(r) {
+  if (r.phase === 'countdown' && online(r).every((q) => q.ready)) { clearTimer(r); begin(r); }
+}
+function begin(r) {
+  const own = [];
+  for (const q of r.players) own.push(...q.sentences);
+  r.cards = [...(r.set.family ? FAMILY : []), ...(r.set.adult ? ADULT : []), ...new Set(own)];
+  const n = online(r).length, host = byId(r, r.host);
+  let problem = '';
+  if (r.cards.length < 10) problem = 'Zu wenig Sätze. Bitte ein Kartendeck einschalten.';
+  else if (live(r) < n * (HAND + 2)) problem = 'Zu wenig Bilder. Bitte Bilder laden.';
+  if (problem || !n) { toLobby(r); if (host) err(host.ws, problem); return; }
+  r.deck = shuffle(r.cards.map((_, i) => i)); r.discard = []; r.caption = null;
+  r.imgQueue = shuffle(r.images.map((_, i) => i).filter((i) => !r.gone.has(i))); r.imgDiscard = [];
+  for (const q of r.players) { q.score = 0; q.hand = []; q.joker = true; q.st = newStats(); q.ready = false; }
+  r.round = 0; r.over = false; r.subs = new Map(); r.center = null; r.history = []; r.titles = null;
+  r.streakPid = null; r.streakN = 0; r.lastText = false;
+  r.judge = r.players[crypto.randomInt(r.players.length)].id;
+  startRound(r);
+}
+// Zwoelf Titel fuer die Siegerehrung; vergeben wird nur, was jemand wirklich geschafft hat
+function makeTitles(r) {
+  const out = [];
+  const top = (fn) => { let best = null, bv = 0; for (const p of r.players) { const v = fn(p); if (v > bv) { bv = v; best = p; } } return best && { p: best, v: bv }; };
+  const add = (title, desc, x) => { if (x) out.push({ title, desc: desc(x.v), name: x.p.name }); };
+  add('Meme-Gottheit', (v) => `${v} Punkte und der Sieg`, top((p) => p.score));
+  add('Lachmuskel-Terrorist', (v) => `${v}× 😂 kassiert`, top((p) => p.st.got['😂'] || 0));
+  add('Totengräber', (v) => `${v}× 💀 kassiert`, top((p) => p.st.got['💀'] || 0));
+  add('Brandstifter', (v) => `${v}× 🔥 kassiert`, top((p) => p.st.got['🔥'] || 0));
+  add('Schnellschuss', (v) => `${v}× als Erster gelegt`, top((p) => p.st.first));
+  add('Zeitlupe', () => 'hat am häufigsten alle warten lassen', top((p) => p.st.last + 2 * p.st.slow));
+  add('Mülltonne', (v) => `${v} Bilder weggeworfen`, top((p) => p.st.toss));
+  add('Zocker', () => 'Joker gesetzt und abgeräumt', top((p) => p.st.jokerWin));
+  add('Verzockt', () => 'Joker gesetzt und versenkt', top((p) => p.st.jokerFail));
+  add('Applaus-Maschine', (v) => `${v} Reaktionen verteilt`, top((p) => p.st.given));
+  add('Serientäter', (v) => `${v} Runden in Folge gewonnen`, top((p) => (p.st.streak >= 2 ? p.st.streak : 0)));
+  add('Dabei sein ist alles', () => 'null Punkte, volle Würde', top((p) => (p.score === 0 ? 1 : 0)));
+  return out;
 }
 
 /* ---------- Nachrichten ---------- */
@@ -329,14 +434,24 @@ const H = {
   },
   settings(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
-    r.set.family = !!m.family; r.set.adult = !!m.adult;
+    r.set.family = !!m.family; r.set.adult = !!m.adult; r.set.twist = !!m.twist;
     const g = parseInt(m.goal, 10);
     if (g >= 3 && g <= 20) r.set.goal = g;
+    const t = parseInt(m.timer, 10);
+    if (TIMERS.includes(t)) r.set.timer = t;
     push(r);
   },
-  customCards(ws, m, r, p) {
-    if (p.id !== r.host || r.phase !== 'lobby' || !Array.isArray(m.cards)) return;
-    r.custom = m.cards.map((c) => String(c).replace(/\s+/g, ' ').trim().slice(0, 140)).filter(Boolean).slice(0, 500);
+  // eigene Saetze: jeder Spieler, in der Lobby und waehrend des Startzaehlers.
+  // Bewusst ohne Rundruf, damit beim Tippen niemandem die Anzeige neu aufgebaut wird.
+  mySentences(ws, m, r, p) {
+    if ((r.phase !== 'lobby' && r.phase !== 'countdown') || !Array.isArray(m.cards)) return;
+    p.sentences = m.cards.slice(0, 30).map((c) => cleanText(c, 140)).filter(Boolean).slice(0, 10);
+  },
+  ready(ws, m, r, p) {
+    if (r.phase !== 'countdown') return;
+    if (Array.isArray(m.cards)) H.mySentences(ws, m, r, p);
+    p.ready = true;
+    checkReady(r);
     push(r);
   },
   addImages(ws, m, r, p) {
@@ -395,28 +510,36 @@ const H = {
     r.imgSet = new Set(); r.imgQueue = []; r.imgDiscard = [];
     push(r);
   },
+  // Start: die anderen bekommen 15 Sekunden, um ihre Saetze fertig zu tippen oder "Fertig" zu druecken
   start(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
     const n = online(r).length;
     const need = n * (HAND + 2);
     if (live(r) < need) return err(ws, `Zu wenig Bilder: mindestens ${need} nötig. Bitte Bilder laden.`);
-    r.cards = [...(r.set.family ? FAMILY : []), ...(r.set.adult ? ADULT : []), ...r.custom];
-    if (r.cards.length < 10) return err(ws, 'Zu wenig Sätze. Bitte ein Kartendeck einschalten.');
-    r.deck = shuffle(r.cards.map((_, i) => i)); r.discard = []; r.caption = null;
-    r.imgQueue = shuffle(r.images.map((_, i) => i).filter((i) => !r.gone.has(i))); r.imgDiscard = [];
-    for (const q of r.players) { q.score = 0; q.hand = []; }
-    r.round = 0; r.over = false; r.subs = new Map();
-    r.judge = r.players[crypto.randomInt(r.players.length)].id;
-    startRound(r);
+    if (Array.isArray(m.cards)) H.mySentences(ws, m, r, p);
+    for (const q of r.players) q.ready = false;
+    p.ready = true;
+    if (n < 2) begin(r);
+    else { r.phase = 'countdown'; setTimer(r, 15000, () => begin(r)); }
     push(r);
   },
   play(ws, m, r, p) {
     if (r.phase !== 'play' || (p.id === r.judge && !solo(r)) || r.subs.has(p.id)) return;
-    const i = p.hand.indexOf(m.card);
-    if (i < 0) return;
-    p.hand.splice(i, 1);
-    r.subs.set(p.id, m.card);
-    if (!waiting(r).length) reveal(r);
+    let val;
+    if (r.mode === 'text') {
+      val = cleanText(m.text, 120);
+      if (!val) return;
+    } else {
+      const i = p.hand.indexOf(m.card);
+      if (i < 0) return;
+      p.hand.splice(i, 1);
+      val = m.card;
+    }
+    if (!r.subs.size) p.st.first++;
+    r.subs.set(p.id, val);
+    // Joker: einmal pro Spiel, zaehlt doppelt, wenn die Karte gewinnt
+    if (m.joker && p.joker) { p.joker = false; r.jokers.add(p.id); }
+    if (!waiting(r).length) { if (r.subs.size > 1) p.st.last++; reveal(r); }
     push(r);
   },
   // ein Bild pro Runde wegwerfen, das neue gibt es zur naechsten Runde
@@ -426,39 +549,87 @@ const H = {
     if (i < 0) return;
     r.imgDiscard.push(p.hand.splice(i, 1)[0]);
     r.tossed.add(p.id); // Ersatz kommt erst beim Auffuellen zur naechsten Runde
+    p.st.toss++;
     push(r);
   },
   reveal(ws, m, r, p) {
     if (r.phase !== 'play' || (p.id !== r.judge && p.id !== r.host)) return;
-    if (!reveal(r)) return err(ws, 'Es liegt noch kein Bild.');
+    if (!reveal(r)) return err(ws, 'Es liegt noch nichts.');
     push(r);
   },
+  // Richter tauscht die Mitte: neuer Satz bzw. in der umgedrehten Runde ein neues Bild
   skipCard(ws, m, r, p) {
     if (r.phase !== 'play' || (p.id !== r.judge && p.id !== r.host)) return;
-    if (r.subs.size) return err(ws, 'Es wurden schon Bilder gelegt.');
-    nextCaption(r);
+    if (r.subs.size) return err(ws, 'Es wurde schon gelegt.');
+    if (r.mode === 'text') {
+      const c = drawImg(r);
+      if (c !== undefined) { if (r.center !== null) r.imgDiscard.push(r.center); r.center = c; }
+    } else nextCaption(r);
+    p.st.skips++;
+    armTimer(r);
     push(r);
+  },
+  forceText(ws, m, r, p) {
+    if (p.id !== r.host || r.phase === 'lobby' || r.phase === 'countdown') return;
+    r.forceText = true;
+    send(ws, { t: 'info', msg: 'Die nächste Runde wird umgedreht.' });
   },
   flip(ws, m, r, p) {
     if (r.phase !== 'judge' || p.id !== r.judge || r.shown >= r.table.length) return;
     r.shown++;
     push(r);
   },
+  // Reaktionen auf aufgedeckte Karten: fliegen bei allen und am Fernseher ueber das Bild
+  react(ws, m, r, p) {
+    if (r.phase !== 'judge' && r.phase !== 'result') return;
+    const s = Number.isInteger(m.idx) ? r.table[m.idx] : null;
+    if (!s || (r.phase === 'judge' && m.idx >= r.shown) || !EMOJI.includes(m.e)) return;
+    const now = Date.now();
+    if (now - (p.lastReact || 0) < 300) return;
+    p.lastReact = now;
+    p.st.given++;
+    const o = byId(r, s.pid);
+    if (o && o !== p) o.st.got[m.e] = (o.st.got[m.e] || 0) + 1;
+    bcast(r, { t: 'react', idx: m.idx, e: m.e, name: p.name });
+  },
   pick(ws, m, r, p) {
     if (r.phase !== 'judge' || p.id !== r.judge || r.shown < r.table.length) return;
     const s = r.table[m.idx];
     if (!s) return;
     r.winner = s.pid;
-    const w = byId(r, s.pid);
-    if (w) { w.score++; if (w.score >= r.set.goal) r.over = true; }
+    const w = byId(r, s.pid), joker = r.jokers.has(s.pid);
+    if (w) {
+      w.score += joker ? 2 : 1;
+      r.streakN = r.streakPid === w.id ? r.streakN + 1 : 1; r.streakPid = w.id;
+      w.st.streak = Math.max(w.st.streak, r.streakN);
+      if (w.score >= r.set.goal) r.over = true;
+    }
+    for (const pid of r.jokers) { const q = byId(r, pid); if (q) { if (pid === s.pid) q.st.jokerWin++; else q.st.jokerFail++; } }
+    // Bestenliste: Satz und Bild jeder gewonnenen Runde
+    const text = r.mode === 'text';
+    r.history.push({
+      round: r.round, name: w ? w.name : '?', joker, rev: text,
+      text: text ? s.card : (r.caption === null ? '' : r.cards[r.caption]),
+      url: text ? (r.center === null ? null : r.images[r.center]) : r.images[s.card],
+    });
+    if (r.history.length > 80) r.history.shift();
+    if (r.over) r.titles = makeTitles(r);
     r.phase = 'result';
     push(r);
   },
   next(ws, m, r, p) {
-    if (r.phase === 'lobby' || r.over) return;
+    if (r.phase === 'lobby' || r.phase === 'countdown' || r.over) return;
     const boss = p.id === r.host;
     if (r.phase === 'result' ? !(boss || p.id === r.judge) : !boss) return;
-    if (r.phase === 'play') for (const [pid, c] of r.subs) { const q = byId(r, pid); if (q) q.hand.push(c); r.subs.delete(pid); }
+    if (r.phase === 'play') {
+      // abgebrochene Runde: gelegte Bilder und Joker gehen zurueck
+      for (const [pid, c] of r.subs) {
+        const q = byId(r, pid);
+        if (q && typeof c === 'number') q.hand.push(c);
+        if (q && r.jokers.has(pid)) q.joker = true;
+        r.subs.delete(pid);
+      }
+    }
     startRound(r);
     push(r);
   },
@@ -479,11 +650,12 @@ const H = {
 function join(ws, r, name) {
   let n = name, k = 2;
   while (r.players.some((q) => q.name.toLowerCase() === n.toLowerCase())) n = `${name} ${k++}`;
-  const p = { id: crypto.randomBytes(4).toString('hex'), key: crypto.randomBytes(12).toString('hex'), name: n, score: 0, hand: [], ws };
+  const p = { id: crypto.randomBytes(4).toString('hex'), key: crypto.randomBytes(12).toString('hex'), name: n, score: 0, hand: [], ws,
+    sentences: [], ready: false, joker: true, st: newStats() };
   r.players.push(p);
   if (!r.host) r.host = p.id;
   ws.room = r; ws.player = p;
-  if (r.phase !== 'lobby') fill(r, p);
+  if (r.phase !== 'lobby' && r.phase !== 'countdown') fill(r, p);
   send(ws, { t: 'joined', code: r.code, pid: p.id, key: p.key });
   push(r);
 }
@@ -540,8 +712,9 @@ wss.on('connection', (ws) => {
     p.ws = null;
     if (r.host === p.id && online(r).length) r.host = online(r)[0].id;
     // im Spiel bleibt der Platz erhalten, damit man wieder reinkommt
-    if (r.phase === 'play' && r.judge !== p.id && !waiting(r).length && r.subs.size) reveal(r);
-    push(r);
+    if (r.phase === 'countdown') checkReady(r);
+    else if (r.phase === 'play' && r.judge !== p.id && !waiting(r).length && r.subs.size) reveal(r);
+    if (rooms.has(r.code)) push(r);
   });
 });
 // leere Raeume nach 30 Minuten wegraeumen

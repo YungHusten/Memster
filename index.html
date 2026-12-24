@@ -58,6 +58,15 @@ button:disabled{opacity:.4}
 body.tv .star{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .chips button{flex:none}
+.card.hid{background:var(--panel);color:var(--dim);border:3px dashed var(--line);text-align:center;font-size:22px}
+.card.new{border-color:var(--acc)}
+.emo{display:flex;gap:6px;margin:8px 0}
+.emo button{flex:1;padding:8px 0;font-size:24px;margin:0}
+.fly{position:fixed;z-index:40;font-size:44px;pointer-events:none;transform:translate(-50%,-50%);animation:fly 1.6s ease-out forwards;text-align:center;line-height:1}
+.fly small{display:block;font-size:12px;font-weight:700;background:rgba(0,0,0,.6);border-radius:8px;padding:2px 6px;margin-top:2px;color:#fff}
+@keyframes fly{0%{opacity:0;transform:translate(-50%,-30%) scale(.4)}15%{opacity:1;transform:translate(-50%,-60%) scale(1.25)}100%{opacity:0;transform:translate(-50%,-260%) scale(1)}}
+.clock{margin-left:8px;color:var(--acc) !important;font-variant-numeric:tabular-nums}
+.hist .prompt{font-size:16px;padding:12px}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>div{max-width:536px;margin:0 auto}
 .status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
@@ -91,6 +100,17 @@ body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
 .tvscores div.off{opacity:.4}.tvscores b{color:var(--acc)}
 .tvscores div.judge{border-color:var(--acc)}
 .tvlobby{display:flex;flex-direction:column;align-items:center;justify-content:center;height:94vh;text-align:center}
+.tvsplit{display:flex;gap:2vw;width:100%;height:100%}
+.tvimg{flex:1.1;background:#000;border-radius:2.5vh;display:flex;align-items:center;justify-content:center;overflow:hidden;min-width:0}
+.tvimg img{max-width:100%;max-height:100%;object-fit:contain}
+.tvside{flex:1;display:flex;flex-direction:column;justify-content:center;min-width:0;overflow:hidden}
+body.tv .card{font-size:3vh;padding:1.6vh 1.2vw;margin:.8vh 0;border-width:.5vh}
+body.tv .many .card{font-size:2.3vh;padding:1vh 1vw;margin:.5vh 0}
+body.tv .card small{font-size:.75em}
+body.tv .fly{font-size:13vh}body.tv .fly small{font-size:2.4vh}
+.tvtitles{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1.5vh 1.5vw;width:100%}
+.tvtitles div{background:var(--panel);border:1px solid var(--line);border-radius:2vh;padding:1.5vh 1.2vw}
+.tvtitles b{display:block;color:var(--acc);font-size:3vh}.tvtitles span{font-size:3.4vh;font-weight:700}.tvtitles small{display:block;color:var(--dim);font-size:2.1vh}
 .tvx{position:fixed;right:1vw;bottom:1vh;width:auto;min-height:0;padding:.6vh 1vw;font-size:1.8vh;opacity:.5;background:transparent;color:var(--dim);border:1px solid var(--line);margin:0}
 </style>
 </head>
@@ -101,6 +121,9 @@ body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
 var LS = 'memster-seat', LSTV = 'memster-tv';
 var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
 var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
+var jokerOn = false, textVal = '', focusIdx = null, deadline = 0, sentT = null, nameVal = '', codeVal = '';
+var myText = '';
+try { myText = localStorage.getItem('memster-sent') || ''; nameVal = localStorage.getItem('memster-name') || ''; } catch (e) {}
 // Vorauswahlen fuer Reddit. Jede ist eine Liste von Subreddits; pro Abruf wird zufaellig daraus gezogen.
 var PRESETS = [
   ['Reaktionen', ['MemeTemplatesOfficial', 'blankmemetemplates', 'reactionpics', 'wtfstockphotos', 'photoshopbattles']],
@@ -174,7 +197,13 @@ function connect() {
   };
   ws.onmessage = function (ev) {
     var m = JSON.parse(ev.data);
-    if (m.t === 'state') { var ph = S && S.phase + S.round; S = m; if (ph !== m.phase + m.round) { sel = null; pick = null; if (!page) zoom = null; } render(); }
+    if (m.t === 'state') {
+      var ph = S && S.phase + S.round; S = m;
+      deadline = m.left ? Date.now() + m.left : 0;
+      if (ph !== m.phase + m.round) { sel = null; pick = null; focusIdx = null; jokerOn = false; textVal = ''; if (!page) zoom = null; }
+      render();
+    }
+    else if (m.t === 'react') fly(m);
     else if (m.t === 'joined') { seat = { code: m.code, pid: m.pid, key: m.key }; store(LS, JSON.stringify(seat)); }
     else if (m.t === 'images') { if (m.first || !gal || gal.pack !== m.pack) gal = { pack: m.pack, items: [] }; gal.items = gal.items.concat(m.items); gal.more = m.more; render(); }
     else if (m.t === 'gone') { seat = null; tvCode = null; S = null; menu = false; if (page === 'manage') page = null; gal = null; store(LS, null); store(LSTV, null); render(); }
@@ -184,6 +213,12 @@ function connect() {
   ws.onclose = function () { setTimeout(connect, 1500); };
 }
 setInterval(function () { if (ws && ws.readyState === 1) ws.send('{"t":"ping"}'); }, 25000);
+// laufende Uhr (Startzaehler, Zeitlimit), ohne die ganze Anzeige neu aufzubauen
+function tick() {
+  var c = document.getElementById('clock');
+  if (c) c.textContent = deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) + ' s' : '';
+}
+setInterval(tick, 250);
 
 /* ---------- Bilder laden: zuerst direkt vom Handy, sonst ueber den Server ---------- */
 function getJson(url) {
@@ -285,14 +320,19 @@ function loadReddit(text, want) {
 /* ---------- Grundgeruest ---------- */
 function render() {
   var y = window.pageYOffset;
+  // Tippt gerade jemand, bleibt das Feld nach dem Neuaufbau aktiv (sonst klappt die Tastatur zu)
+  var ae = document.activeElement, fid = ae && ae.id && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ? ae.id : null, s0 = null, s1 = null;
+  if (fid) { try { s0 = ae.selectionStart; s1 = ae.selectionEnd; } catch (e) {} }
   app.textContent = '';
   ['.bar', '.sheet', '.tvx'].forEach(function (q) { var n = document.querySelector(q); if (n) n.parentNode.removeChild(n); });
   var isTv = !!(S && S.you === null);
   document.body.className = isTv ? 'tv' : '';
   if (page === 'album' && !isTv) album(); else if (page === 'manage' && S && !isTv && S.host === S.you) manage();
-  else if (!S) home(); else if (isTv) tv(); else if (S.phase === 'lobby') lobby(); else game();
+  else if (!S) home(); else if (isTv) tv(); else if (S.phase === 'lobby' || S.phase === 'countdown') lobby(); else game();
   if (S && !isTv && menu && !page) sheet();
   window.scrollTo(0, y);
+  if (fid) { var fn = document.getElementById(fid); if (fn) { fn.focus(); try { fn.setSelectionRange(s0, s1); } catch (e) {} } }
+  tick();
 }
 function setBar() {
   var inner = el('div');
@@ -325,7 +365,7 @@ function favButton() {
 }
 // Bilder laden und verwalten: in der Lobby und (fuer den Gastgeber) im Menue waehrend des Spiels
 function imagePanel() {
-  var sub = el('input', { value: subVal, autocomplete: 'off', autocapitalize: 'none', oninput: function () { subVal = this.value; } });
+  var sub = el('input', { id: 'sub', value: subVal, autocomplete: 'off', autocapitalize: 'none', oninput: function () { subVal = this.value; } });
   var want = el('select', { onchange: function () { wantVal = +this.value; } });
   [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, selected: n === wantVal, text: n + ' Bilder' })); });
   var chips = el('div', { class: 'chips' });
@@ -391,9 +431,9 @@ function share() {
 
 /* ---------- Startseite ---------- */
 function home() {
-  var saved = ''; try { saved = localStorage.getItem('memster-name') || ''; } catch (e) {}
-  var name = el('input', { placeholder: 'Dein Name', maxlength: 16, value: saved, autocomplete: 'off' });
-  var code = el('input', { placeholder: 'Raumcode', maxlength: 4, autocapitalize: 'characters', autocomplete: 'off', value: (qs.raum || '').toUpperCase() });
+  if (!codeVal && qs.raum) codeVal = qs.raum.toUpperCase();
+  var name = el('input', { id: 'nm', placeholder: 'Dein Name', maxlength: 16, value: nameVal, autocomplete: 'off', oninput: function () { nameVal = this.value; } });
+  var code = el('input', { id: 'cd', placeholder: 'Raumcode', maxlength: 4, autocapitalize: 'characters', autocomplete: 'off', value: codeVal, oninput: function () { codeVal = this.value; } });
   function go(o) {
     var n = name.value.trim();
     if (!n) return toast('Bitte einen Namen eingeben.', true);
@@ -432,47 +472,71 @@ function modeSwitch() {
       el('button', { class: 'sec' + (S.set.tv ? ' on' : ''), text: 'Mit Fernseher', onclick: function () { send({ t: 'tvMode', on: true }); } })),
     S.set.tv ? tvHelp() : el('p', { class: 'dim small', text: 'Jeder sieht alles auf dem eigenen Handy.' }));
 }
+function myCards() { return myText.split('\n'); }
+// Eigene Saetze: jeder Spieler, waehrend des Wartens und im Startzaehler
+function sentenceBox() {
+  return el('div', { class: 'panel' },
+    el('textarea', { id: 'sent', placeholder: 'Eigene Sätze, einer pro Zeile (bis zu 10). Z. B. Insider aus eurer Runde.', oninput: function () {
+      myText = this.value; store('memster-sent', myText);
+      clearTimeout(sentT);
+      sentT = setTimeout(function () { send({ t: 'mySentences', cards: myCards() }); }, 500);
+    } }, myText),
+    el('p', { class: 'dim small', text: 'Freiwillig. Deine Sätze werden verdeckt unter die anderen gemischt.' }));
+}
 function lobby() {
-  var host = S.host === S.you;
-  add(el('p', { class: 'dim center small', text: 'Raumcode' }), el('div', { class: 'code', text: S.code }),
-    el('button', { class: 'sec', text: 'Einladungslink teilen', onclick: share }));
+  var host = S.host === S.you, count = S.phase === 'countdown';
+  var iAm = null;
+  S.players.forEach(function (p) { if (p.id === S.you) iAm = p; });
+  add(el('p', { class: 'dim center small', text: 'Raumcode' }), el('div', { class: 'code', text: S.code }));
+  if (count) add(el('div', { class: 'status big' }, 'Spiel startet in ', el('span', { id: 'clock', text: '' }),
+    el('div', { class: 'small dim', style: 'font-weight:500;margin-top:6px', text: 'Noch schnell einen eigenen Satz fertig tippen oder „Fertig“ drücken.' })));
+  else add(el('button', { class: 'sec', text: 'Einladungslink teilen', onclick: share }));
   var list = el('div', { class: 'panel' });
   S.players.forEach(function (p) {
     list.appendChild(el('div', { class: 'pl' + (p.on ? '' : ' off') },
-      el('span', { text: p.name + (p.id === S.host ? ' (Gastgeber)' : '') + (p.id === S.you ? ' – du' : '') + (p.on ? '' : ' · offline') }),
-      host && p.id !== S.you ? el('button', { class: 'sec mini', text: 'Entfernen', onclick: function () { send({ t: 'kick', pid: p.id }); } }) : null));
+      el('span', { text: (count && p.ready ? '✓ ' : '') + p.name + (p.id === S.host ? ' (Gastgeber)' : '') + (p.id === S.you ? ' – du' : '') + (p.on ? '' : ' · offline') }),
+      host && !count && p.id !== S.you ? el('button', { class: 'sec mini', text: 'Entfernen', onclick: function () { send({ t: 'kick', pid: p.id }); } }) : null));
   });
   add(el('h2', { text: 'Spieler (' + S.players.length + ')' }), list);
+  add(el('h2', { text: 'Eigene Sätze (optional)' }), sentenceBox());
 
+  if (count) {
+    setBar(iAm && iAm.ready
+      ? el('button', { text: 'Warte auf die anderen …', disabled: true })
+      : el('button', { text: 'Fertig', onclick: function () { send({ t: 'ready', cards: myCards() }); } }),
+      host ? el('button', { class: 'sec', text: 'Start abbrechen', onclick: function () { send({ t: 'toLobby' }); } }) : null);
+    return;
+  }
   if (!host) {
-    add(el('div', { class: 'status', text: 'Der Gastgeber stellt das Spiel ein. Gleich geht es los.' }),
-      el('p', { class: 'dim small', text: (S.set.tv ? 'Mit Fernseher' : 'Ohne Fernseher') + ' · ' + S.imgs + ' Bilder · Ziel: ' + S.set.goal + ' Punkte' }));
+    add(el('div', { class: 'status', text: 'Der Gastgeber stellt das Spiel ein. Bis dahin kannst du eigene Sätze eintippen.' }),
+      el('p', { class: 'dim small', text: (S.set.tv ? 'Mit Fernseher' : 'Ohne Fernseher') + ' · ' + S.imgs + ' Bilder · Ziel: ' + S.set.goal + ' Punkte' + (S.set.timer ? ' · ' + S.set.timer + ' s Zeitlimit' : '') }));
     add(favButton());
     setBar(el('button', { class: 'sec', text: 'Raum verlassen', onclick: function () { send({ t: 'leave' }); } }));
     return;
   }
   add(el('h2', { text: 'Spielart' }), el('div', { class: 'panel' }, modeSwitch()));
 
-  function saveSet() { send({ t: 'settings', family: fam.checked, adult: adu.checked, goal: goal.value }); }
+  function saveSet() { send({ t: 'settings', family: fam.checked, adult: adu.checked, goal: goal.value, timer: timer.value, twist: twist.checked }); }
   var fam = el('input', { type: 'checkbox', checked: S.set.family, onchange: saveSet });
   var adu = el('input', { type: 'checkbox', checked: S.set.adult, onchange: saveSet });
+  var twist = el('input', { type: 'checkbox', checked: S.set.twist, onchange: saveSet });
   var goal = el('select', { onchange: saveSet });
   [3, 5, 7, 10, 15].forEach(function (g) { goal.appendChild(el('option', { value: g, selected: g === S.set.goal, text: g + ' Punkte zum Sieg' })); });
-  var custom = el('textarea', { placeholder: 'Eigene Sätze, einer pro Zeile (z. B. Insider aus eurer Runde)' });
-  add(el('h2', { text: 'Sätze' }), el('div', { class: 'panel' },
+  var timer = el('select', { onchange: saveSet });
+  S.timers.forEach(function (t) { timer.appendChild(el('option', { value: t, selected: t === S.set.timer, text: t ? t + ' Sekunden Zeit zum Legen' : 'Kein Zeitlimit' })); });
+  add(el('h2', { text: 'Sätze und Regeln' }), el('div', { class: 'panel' },
     el('label', { class: 'tog' }, fam, el('span', { text: 'Familientauglich (' + S.sizes.family + ' Sätze)' })),
     el('label', { class: 'tog' }, adu, el('span', { text: 'Derb, ab 18 (' + S.sizes.adult + ' Sätze)' })),
-    goal, custom,
-    el('button', { class: 'sec', text: S.custom ? 'Eigene Sätze ersetzen (' + S.custom + ' gespeichert)' : 'Eigene Sätze speichern', onclick: function () {
-      send({ t: 'customCards', cards: custom.value.split('\n') }); toast('Gespeichert');
-    } })));
+    goal, timer,
+    el('label', { class: 'tog' }, twist, el('span', { text: 'Ab und zu eine umgedrehte Runde (Bild liegt, alle tippen einen Satz)' })),
+    el('p', { class: 'dim small', text: 'Immer dabei: ein Joker pro Spiel (zählt doppelt) und das Finale (einen Punkt vor dem Sieg gibt es ein Bild weniger). Läuft die Zeit ab, wird ein zufälliges Bild gelegt.' })));
 
   add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), imagePanel(), favButton());
   var n = S.players.filter(function (p) { return p.on; }).length;
   var need = n * (S.hand_size + 2);
   if (n < 3) add(el('p', { class: 'dim small center', text: 'Mit ' + (n === 1 ? 'einem Spieler' : 'zwei Spielern') + ' startbar zum Testen – richtig Spaß macht es ab 3.' }));
   setBar(el('button', { text: S.imgs >= need ? (n < 3 ? 'Testspiel starten' : 'Spiel starten') : 'Erst Bilder laden (mind. ' + need + ')', disabled: S.imgs < need,
-    onclick: function () { send({ t: 'start' }); } }));
+    onclick: function () { send({ t: 'start', cards: myCards() }); } }));
 }
 
 /* ---------- Menue (Handy, im Spiel): alles, was man nicht staendig braucht ---------- */
@@ -497,6 +561,7 @@ function sheet() {
     else box.appendChild(el('button', { class: 'sec', text: 'Bilder nachladen oder verwalten', onclick: function () { menuImgs = true; render(); } }));
     box.appendChild(el('h2', { text: 'Gastgeber' }));
     box.appendChild(modeSwitch());
+    box.appendChild(el('button', { class: 'sec', text: 'Nächste Runde umgedreht spielen', onclick: function () { menu = false; send({ t: 'forceText' }); render(); } }));
     if (S.phase !== 'result') box.appendChild(el('button', { class: 'sec', text: 'Runde überspringen', onclick: function () { menu = false; send({ t: 'next' }); } }));
     box.appendChild(el('button', { class: 'sec', text: 'Spiel beenden (zur Lobby)', onclick: function () { if (confirm('Spiel wirklich beenden?')) { menu = false; send({ t: 'toLobby' }); } } }));
   }
@@ -505,14 +570,59 @@ function sheet() {
   document.body.appendChild(el('div', { class: 'sheet', onclick: close }, box));
 }
 
+/* ---------- Bausteine fuer Aufdecken, Reaktionen, Siegerehrung ---------- */
+// Eine gelegte Karte: Bild (normale Runde) oder Satz (umgedrehte Runde)
+function entry(c, i, cls, label, onclick) {
+  var n;
+  if (c.hidden) n = S.mode === 'text' ? el('div', { class: 'card hid', text: '?' }) : hiddenTile();
+  else if (S.mode === 'text') n = el('div', { class: 'card' + (cls ? ' ' + cls : ''), onclick: onclick || null }, (c.joker ? '🃏 ' : '') + c.text, label ? el('small', { text: label }) : null);
+  else n = tile(c.url, cls, (c.joker ? '🃏 ' : '') + (label || '') || null, onclick);
+  n.setAttribute('data-i', i);
+  return n;
+}
+function reactBar(idx) {
+  var row = el('div', { class: 'emo' });
+  S.emoji.forEach(function (e) { row.appendChild(el('button', { class: 'sec', text: e, 'aria-label': 'Reaktion ' + e, onclick: function () { send({ t: 'react', idx: idx, e: e }); } })); });
+  return row;
+}
+// Reaktion fliegt ueber der betroffenen Karte hoch
+function fly(m) {
+  var t = document.querySelector('[data-i="' + m.idx + '"]'), x = window.innerWidth / 2, y = window.innerHeight / 2;
+  if (t) { var b = t.getBoundingClientRect(); x = b.left + b.width * (0.25 + Math.random() * 0.5); y = Math.max(40, Math.min(window.innerHeight - 40, b.top + b.height / 2)); }
+  var n = el('div', { class: 'fly', style: 'left:' + x + 'px;top:' + y + 'px' }, m.e, el('small', { text: m.name }));
+  document.body.appendChild(n);
+  setTimeout(function () { if (n.parentNode) n.parentNode.removeChild(n); }, 1700);
+}
+function titlesBox() {
+  var box = el('div', { class: 'panel' });
+  (S.titles || []).forEach(function (t) {
+    box.appendChild(el('div', { class: 'pl' }, el('span', {}, el('b', { text: t.title }), el('small', { class: 'dim', style: 'display:block', text: t.desc })), el('span', { text: t.name })));
+  });
+  return box;
+}
+function histBox() {
+  var box = el('div', {});
+  (S.history || []).forEach(function (h) {
+    box.appendChild(el('div', { class: 'panel hist' },
+      el('div', { class: 'prompt', text: h.text }),
+      h.url ? big(h.url) : null,
+      el('p', { class: 'dim small center', text: 'Runde ' + h.round + ' · ' + h.name + (h.joker ? ' · 🃏 Joker' : '') + (h.rev ? ' · umgedreht' : '') })));
+  });
+  return box;
+}
+
 /* ---------- Spiel (Handy) ---------- */
 function game() {
-  var host = S.host === S.you, judge = S.judge === S.you, tvMode = S.set.tv;
+  var host = S.host === S.you, judge = S.judge === S.you, tvMode = S.set.tv, text = S.mode === 'text';
   add(el('div', { class: 'top' },
-    el('div', { class: 'info' }, 'Runde ' + S.round + ' · Richter: ', el('b', { text: judge ? 'du' : nameOf(S.judge) }), ' · du: ', el('b', { text: me().score + '/' + S.set.goal })),
+    el('div', { class: 'info' }, 'Runde ' + S.round + ' · Richter: ', el('b', { text: judge ? 'du' : nameOf(S.judge) }), ' · du: ', el('b', { text: me().score + '/' + S.set.goal }),
+      S.phase === 'play' && S.left ? el('b', { id: 'clock', class: 'clock', text: '' }) : null),
     el('button', { class: 'sec mini', text: '☰ Menü', onclick: function () { menu = true; render(); } })));
-  // Der Satz der Runde liegt in der Mitte
-  if (S.caption) add(el('div', { class: 'prompt', text: S.caption }));
+  // Die Mitte: der Satz der Runde, in der umgedrehten Runde ein Bild
+  if (text) {
+    if (S.phase === 'play') add(el('div', { class: 'status', text: 'Umgedrehte Runde: Das Bild liegt, ihr schreibt den Satz dazu.' }));
+    if (S.center && (!tvMode || S.phase === 'play')) add(big(S.center));
+  } else if (S.caption) add(el('div', { class: 'prompt', text: S.caption }));
 
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
@@ -520,18 +630,26 @@ function game() {
     var chosen = null;
     S.hand.forEach(function (c) { if (c.id === sel) chosen = c; });
     if (!chosen) sel = null;
+    var what = text ? 'Sätze' : 'Memes';
     if (judge && S.solo) {
-      add(el('div', { class: 'status', text: 'Testspiel allein: Du legst ein Meme und kürst es danach selbst.' }));
-      if (!S.played) add(el('button', { class: 'sec', text: 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
+      add(el('div', { class: 'status', text: 'Testspiel allein: Du legst selbst und kürst danach.' }));
+      if (!S.played) add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
     } else if (judge) {
-      add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' Memes liegen.' }));
-      add(el('button', { class: 'sec', text: 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
+      add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' ' + what + ' liegen.' }));
+      add(el('button', { class: 'sec', text: text ? 'Anderes Bild' : 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
       if (done) add(el('button', { class: 'sec', text: 'Nicht länger warten – aufdecken', onclick: function () { send({ t: 'reveal' }); } }));
     } else if (S.played && !S.solo) {
-      add(el('div', { class: 'status', text: 'Dein Meme liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
+      add(el('div', { class: 'status', text: (S.jokerSet ? '🃏 Joker gesetzt. ' : '') + 'Liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
     }
     var canPlay = (!judge || S.solo) && !S.played;
-    if (canPlay || !S.tossed) {
+    var jokerBtn = canPlay && S.joker ? el('button', { class: 'sec' + (jokerOn ? ' on' : ''), text: jokerOn ? '🃏 Joker ist gesetzt – zählt doppelt' : '🃏 Joker setzen (1× pro Spiel, zählt doppelt)', onclick: function () { jokerOn = !jokerOn; render(); } }) : null;
+    if (canPlay && S.finale) add(el('p', { class: 'small', style: 'color:var(--acc)', text: 'Finale! Dir fehlt ein Punkt, dafür hast du ein Bild weniger.' }));
+    if (text) {
+      if (canPlay) {
+        add(el('textarea', { id: 'txt', maxlength: 120, placeholder: 'Dein Satz zum Bild …', oninput: function () { textVal = this.value; var b = document.getElementById('go'); if (b) b.disabled = !textVal.trim(); } }, textVal));
+        setBar(el('button', { id: 'go', text: 'Satz abschicken', disabled: !textVal.trim(), onclick: function () { send({ t: 'play', text: textVal, joker: jokerOn }); textVal = ''; jokerOn = false; } }), jokerBtn);
+      }
+    } else if (canPlay || !S.tossed) {
       add(el('h2', { text: canPlay ? 'Deine Memes – welches passt zum Satz?' : 'Deine Memes – eins darfst du noch wegwerfen' }));
       if (chosen) add(big(chosen.url));
       var grid = el('div', { class: 'grid' });
@@ -540,53 +658,57 @@ function game() {
       });
       add(grid);
       setBar(
-        canPlay ? el('button', { text: 'Dieses Meme legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel }); sel = null; } }) : null,
+        canPlay ? el('button', { text: 'Dieses Meme legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel, joker: jokerOn }); sel = null; jokerOn = false; } }) : null,
+        jokerBtn,
         S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen (1× pro Runde, Ersatz nächste Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
     }
   } else if (S.phase === 'judge') {
-    var allOpen = S.shown >= S.table.length, last = S.shown ? S.table[S.shown - 1] : null;
+    var allOpen = S.shown >= S.table.length;
+    // worauf sich Grossansicht und Reaktionen beziehen: gewaehlte bzw. angetippte Karte, sonst die zuletzt aufgedeckte
+    var fi = S.shown - 1;
+    if (judge && pick !== null && S.table[pick] && !S.table[pick].hidden) fi = pick;
+    else if (focusIdx !== null && S.table[focusIdx] && !S.table[focusIdx].hidden) fi = focusIdx;
     if (judge || !tvMode) {
       add(el('div', { class: 'status', text: judge
-        ? (allOpen ? 'Alle aufgedeckt. Wähle das beste Meme.' : 'Decke die Memes nacheinander auf (' + S.shown + '/' + S.table.length + ').')
+        ? (allOpen ? 'Alles aufgedeckt. Wähle den Sieger.' : 'Decke nacheinander auf (' + S.shown + '/' + S.table.length + ').')
         : nameOf(S.judge) + (allOpen ? ' entscheidet …' : ' deckt auf (' + S.shown + '/' + S.table.length + ') …') }));
-      // gross: das gewaehlte bzw. angetippte Bild, sonst das zuletzt aufgedeckte
-      var shownBig = null;
-      if (judge && pick !== null && S.table[pick] && S.table[pick].url) shownBig = S.table[pick].url;
-      else if (zoom && S.table.some(function (c) { return c.url === zoom; })) shownBig = zoom;
-      else if (last) shownBig = last.url;
-      if (shownBig) add(big(shownBig));
-      var g2 = el('div', { class: 'grid' });
+      if (!text && fi >= 0) { var bw = big(S.table[fi].url); bw.setAttribute('data-i', fi); add(bw); }
+      var g2 = el('div', { class: text ? '' : 'grid' });
       S.table.forEach(function (c, i) {
-        if (c.hidden) return g2.appendChild(hiddenTile());
-        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : (!allOpen && i === S.shown - 1 ? 'new' : ''), null, function () {
-          if (judge && allOpen) pick = i; else zoom = c.url;
+        g2.appendChild(entry(c, i, judge && pick === i ? 'sel' : (i === fi ? 'new' : ''), null, function () {
+          if (judge && allOpen) pick = i; else focusIdx = i;
           render();
         }));
       });
       add(g2);
     } else add(el('div', { class: 'status big', text: nameOf(S.judge) + (allOpen ? ' entscheidet' : ' deckt auf') + ' – schau auf den Fernseher.' }));
+    if (fi >= 0) add(el('h2', { text: 'Reagieren' }), reactBar(fi));
     if (judge) setBar(allOpen
       ? el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } })
-      : el('button', { text: (S.shown ? 'Nächstes' : 'Erstes') + ' Meme aufdecken (' + (S.shown + 1) + '/' + S.table.length + ')', onclick: function () { zoom = null; send({ t: 'flip' }); } }));
+      : el('button', { text: (S.shown ? 'Nächste' : 'Erste') + ' Karte aufdecken (' + (S.shown + 1) + '/' + S.table.length + ')', onclick: function () { focusIdx = null; send({ t: 'flip' }); } }));
   } else {
-    var mine = S.winner === S.you;
+    var mine = S.winner === S.you, wi = -1;
+    S.table.forEach(function (c, i) { if (c.win) wi = i; });
+    var jk = wi >= 0 && S.table[wi].joker;
     if (S.over) add(el('div', { class: 'trophy', text: '🏆' }), el('p', { class: 'center', style: 'font-size:22px;font-weight:800', text: (mine ? 'Du gewinnst' : nameOf(S.winner) + ' gewinnt') + ' das Spiel!' }));
-    else add(el('div', { class: 'status' + (tvMode ? ' big' : ''), text: mine ? 'Dein Punkt!' : 'Punkt für ' + nameOf(S.winner) + '!' }));
+    else add(el('div', { class: 'status' + (tvMode ? ' big' : ''), text: (jk ? '🃏 Joker! Zwei Punkte für ' : 'Punkt für ') + (mine ? 'dich' : nameOf(S.winner)) + '!' }));
     if (!tvMode) {
-      var sorted = S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); });
-      if (sorted[0]) add(big(sorted[0].url));
-      var g3 = el('div', { class: 'grid' });
-      sorted.forEach(function (c) { g3.appendChild(tile(c.url, c.win ? 'win' : '', (c.win ? '★ ' : '') + c.name)); });
+      if (!text && wi >= 0) { var ww = big(S.table[wi].url); ww.setAttribute('data-i', wi); add(ww); }
+      var g3 = el('div', { class: text ? '' : 'grid' });
+      S.table.map(function (c, i) { return [c, i]; }).sort(function (a, b) { return (b[0].win ? 1 : 0) - (a[0].win ? 1 : 0); }).forEach(function (x) {
+        g3.appendChild(entry(x[0], x[1], x[0].win ? 'win' : '', (x[0].win ? '★ ' : '') + x[0].name));
+      });
       add(g3);
     }
+    if (wi >= 0 && !S.over) add(el('h2', { text: 'Reagieren' }), reactBar(wi));
     if (S.over) {
-      if (!tvMode) {
-        var rank = el('div', { class: 'panel' });
-        S.players.slice().sort(function (a, b) { return b.score - a.score; }).forEach(function (p) {
-          rank.appendChild(el('div', { class: 'pl' }, el('span', { text: p.name }), el('b', { text: String(p.score) })));
-        });
-        add(el('h2', { text: 'Endstand' }), rank);
-      }
+      if (S.titles && S.titles.length) add(el('h2', { text: 'Siegerehrung' }), titlesBox());
+      var rank = el('div', { class: 'panel' });
+      S.players.slice().sort(function (a, b) { return b.score - a.score; }).forEach(function (p) {
+        rank.appendChild(el('div', { class: 'pl' }, el('span', { text: p.name }), el('b', { text: String(p.score) })));
+      });
+      add(el('h2', { text: 'Endstand' }), rank);
+      if (S.history && S.history.length) add(el('h2', { text: 'Bestenliste des Abends' }), el('p', { class: 'dim small', text: 'Alle Siegerkarten. Der Stern legt ein Bild in dein Favoriten-Album.' }), histBox());
       setBar(host ? el('button', { text: 'Neues Spiel (zur Lobby)', onclick: function () { send({ t: 'toLobby' }); } }) : null);
     } else if (judge || host) setBar(el('button', { text: 'Nächste Runde', onclick: function () { send({ t: 'next' }); } }));
     else add(el('p', { class: 'dim center small', text: 'Der Richter startet die nächste Runde.' }));
@@ -604,33 +726,52 @@ function tvScores() {
 }
 function tv() {
   document.body.appendChild(el('button', { class: 'tvx', text: 'Fernseher trennen', onclick: function () { send({ t: 'tvOff' }); } }));
-  if (S.phase === 'lobby') {
-    var names = S.players.map(function (p) { return p.name; }).join(' · ');
+  if (S.phase === 'lobby' || S.phase === 'countdown') {
+    var names = S.players.map(function (p) { return (S.phase === 'countdown' && p.ready ? '✓ ' : '') + p.name; }).join(' · ');
     add(el('div', { class: 'tvlobby' },
       el('h1', {}, 'Mem', el('span', { text: 'ster' })),
-      el('p', { class: 'dim', text: 'Am Handy ' + location.host + ' öffnen und diesen Code eingeben:' }),
-      el('div', { class: 'code', text: S.code }),
-      el('h2', { text: S.players.length + ' Spieler' }),
+      S.phase === 'countdown'
+        ? el('div', { class: 'code' }, el('span', { id: 'clock', text: '' }))
+        : el('div', {}, el('p', { class: 'dim', text: 'Am Handy ' + location.host + ' öffnen und diesen Code eingeben:' }), el('div', { class: 'code', text: S.code })),
+      el('h2', { text: S.phase === 'countdown' ? 'Gleich geht es los' : S.players.length + ' Spieler' }),
       el('p', { text: names || 'Noch niemand da' }),
       el('p', { class: 'dim', text: S.set.tv ? 'Der Gastgeber startet das Spiel am Handy.' : 'Hinweis: Der Gastgeber muss in der Lobby „Mit Fernseher“ wählen.' })));
     return;
   }
-  var col = el('div', { class: 'tvcol' });
-  var over = S.phase === 'result';
-  var line = S.phase === 'play' ? '' : (!over ? ' · ' + nameOf(S.judge) + (S.shown < S.table.length ? ' deckt auf …' : ' entscheidet …') : (S.over ? ' · 🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : ' · Punkt für ' + nameOf(S.winner) + '!'));
-  col.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal + line));
-  col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
+  var col = el('div', { class: 'tvcol' }), text = S.mode === 'text';
+  var over = S.phase === 'result', wi = -1;
+  if (over) S.table.forEach(function (c, i) { if (c.win) wi = i; });
+  var jk = wi >= 0 && S.table[wi].joker;
+  var line = S.phase === 'play' ? '' : (!over ? ' · ' + nameOf(S.judge) + (S.shown < S.table.length ? ' deckt auf …' : ' entscheidet …')
+    : (S.over ? ' · 🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : (jk ? ' · 🃏 Joker! Zwei Punkte für ' : ' · Punkt für ') + nameOf(S.winner) + '!'));
+  col.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal + line,
+    S.phase === 'play' && S.left ? el('b', { id: 'clock', class: 'clock', text: '' }) : null));
+  if (S.over && over) {
+    // Siegerehrung statt der letzten Runde
+    var tb = el('div', { class: 'tvtitles' });
+    (S.titles || []).forEach(function (t) { tb.appendChild(el('div', {}, el('b', { text: t.title }), el('span', { text: t.name }), el('small', { text: t.desc }))); });
+    col.appendChild(el('div', { class: 'tvmid' }, tb));
+    col.appendChild(tvScores());
+    add(col);
+    return;
+  }
+  if (!text) col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
   var mid = el('div', { class: 'tvmid' });
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
     var done = players.filter(function (p) { return p.done; }).length;
-    mid.appendChild(el('div', { class: 'status', text: 'Legt euer bestes Meme! ' + done + ' von ' + players.length + ' liegen.' }));
+    var st = el('div', { class: 'status', text: (text ? 'Umgedrehte Runde: Schreibt den Satz zum Bild! ' : 'Legt euer bestes Meme! ') + done + ' von ' + players.length + ' liegen.' });
+    if (text && S.center) mid.appendChild(el('div', { class: 'tvsplit' }, el('div', { class: 'tvimg' }, el('img', { src: S.center, referrerpolicy: 'no-referrer', alt: '' })), el('div', { class: 'tvside' }, st)));
+    else mid.appendChild(st);
+  } else if (text) {
+    var side = el('div', { class: 'tvside' + (S.table.length > 5 ? ' many' : '') });
+    S.table.forEach(function (c, i) { side.appendChild(entry(c, i, c.win ? 'win' : (!over && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null)); });
+    mid.appendChild(el('div', { class: 'tvsplit' }, el('div', { class: 'tvimg' }, S.center ? el('img', { src: S.center, referrerpolicy: 'no-referrer', alt: '' }) : null), side));
   } else {
     var n = S.table.length, cols = n <= 4 ? n : (n <= 10 ? Math.ceil(n / 2) : Math.ceil(n / 3));
     var pics = el('div', { class: 'tvpics', style: 'grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + Math.ceil(n / cols) + ',1fr)' });
     S.table.forEach(function (c, i) {
-      if (c.hidden) return pics.appendChild(hiddenTile());
-      pics.appendChild(tile(c.url, c.win ? 'win' : (!over && S.shown < S.table.length && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null));
+      pics.appendChild(entry(c, i, c.win ? 'win' : (!over && S.shown < S.table.length && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null));
     });
     mid.appendChild(pics);
   }
