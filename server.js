@@ -95,6 +95,8 @@ function makeRoom() {
   return r;
 }
 const online = (r) => r.players.filter((p) => p.ws);
+// allein im Raum (zum Testen): der einzige Spieler legt und richtet selbst
+const solo = (r) => online(r).length === 1;
 const byId = (r, id) => r.players.find((p) => p.id === id);
 
 function view(r, p) {
@@ -104,7 +106,7 @@ function view(r, p) {
     players: r.players.map((q) => ({ id: q.id, name: q.name, score: q.score, on: !!q.ws, done: r.subs.has(q.id) })),
     set: r.set, imgs: live(r), packs: [...r.packs], custom: r.custom.length,
     sizes: { family: FAMILY.length, adult: ADULT.length },
-    round: r.round, judge: r.judge, caption: r.caption === null ? null : r.cards[r.caption],
+    round: r.round, judge: r.judge, solo: solo(r), caption: r.caption === null ? null : r.cards[r.caption],
     tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
     hand: p ? p.hand.map((id) => ({ id, url: r.images[id] })) : [],
     played: p ? r.subs.has(p.id) : false,
@@ -191,7 +193,7 @@ function startRound(r) {
   for (const s of r.subs.values()) r.imgDiscard.push(s);
   r.subs = new Map(); r.table = []; r.winner = null; r.tossed = new Set();
   const on = online(r);
-  if (on.length < 2) { toLobby(r); return; }
+  if (on.length < 1) { toLobby(r); return; }
   // naechster Richter in Sitzreihenfolge, der online ist
   let i = r.players.findIndex((p) => p.id === r.judge);
   for (let k = 0; k < r.players.length; k++) {
@@ -205,7 +207,8 @@ function startRound(r) {
   r.phase = 'play';
 }
 function waiting(r) {
-  return online(r).filter((p) => p.id !== r.judge && !r.subs.has(p.id) && p.hand.length);
+  const alone = solo(r);
+  return online(r).filter((p) => (alone || p.id !== r.judge) && !r.subs.has(p.id) && p.hand.length);
 }
 function reveal(r) {
   if (!r.subs.size) return false;
@@ -228,7 +231,7 @@ function removePlayer(r, p) {
 }
 function afterLeave(r, pid) {
   if (r.phase === 'lobby') return;
-  if (online(r).length < 2) { toLobby(r); return; }
+  if (online(r).length < 1) { toLobby(r); return; }
   if (r.phase === 'play' && r.judge !== pid && !waiting(r).length) reveal(r);
 }
 
@@ -354,7 +357,6 @@ const H = {
   start(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
     const n = online(r).length;
-    if (n < 3) return err(ws, 'Es braucht mindestens 3 Spieler.');
     const need = n * (HAND + 2);
     if (live(r) < need) return err(ws, `Zu wenig Bilder: mindestens ${need} nötig. Bitte Bilder laden.`);
     r.cards = [...(r.set.family ? FAMILY : []), ...(r.set.adult ? ADULT : []), ...r.custom];
@@ -368,7 +370,7 @@ const H = {
     push(r);
   },
   play(ws, m, r, p) {
-    if (r.phase !== 'play' || p.id === r.judge || r.subs.has(p.id)) return;
+    if (r.phase !== 'play' || (p.id === r.judge && !solo(r)) || r.subs.has(p.id)) return;
     const i = p.hand.indexOf(m.card);
     if (i < 0) return;
     p.hand.splice(i, 1);

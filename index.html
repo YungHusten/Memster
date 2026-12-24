@@ -385,8 +385,9 @@ function lobby() {
 
   add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), imagePanel(), favButton());
   var n = S.players.filter(function (p) { return p.on; }).length;
-  var need = Math.max(n, 3) * (S.hand_size + 2);
-  setBar(el('button', { text: n < 3 ? 'Noch ' + (3 - n) + ' Spieler nötig' : (S.imgs >= need ? 'Spiel starten' : 'Erst Bilder laden (mind. ' + need + ')'), disabled: n < 3 || S.imgs < need,
+  var need = n * (S.hand_size + 2);
+  if (n < 3) add(el('p', { class: 'dim small center', text: 'Mit ' + (n === 1 ? 'einem Spieler' : 'zwei Spielern') + ' startbar zum Testen – richtig Spaß macht es ab 3.' }));
+  setBar(el('button', { text: S.imgs >= need ? (n < 3 ? 'Testspiel starten' : 'Spiel starten') : 'Erst Bilder laden (mind. ' + need + ')', disabled: S.imgs < need,
     onclick: function () { send({ t: 'start' }); } }));
 }
 
@@ -430,19 +431,22 @@ function game() {
   if (S.caption) add(el('div', { class: 'prompt', text: S.caption }));
 
   if (S.phase === 'play') {
-    var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
+    var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
     var done = players.filter(function (p) { return p.done; }).length;
     var chosen = null;
     S.hand.forEach(function (c) { if (c.id === sel) chosen = c; });
     if (!chosen) sel = null;
-    if (judge) {
+    if (judge && S.solo) {
+      add(el('div', { class: 'status', text: 'Testspiel allein: Du legst ein Meme und kürst es danach selbst.' }));
+      if (!S.played) add(el('button', { class: 'sec', text: 'Anderer Satz', onclick: function () { send({ t: 'skipCard' }); } }));
+    } else if (judge) {
       add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' Memes liegen.' }));
       add(el('button', { class: 'sec', text: 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
       if (done) add(el('button', { class: 'sec', text: 'Nicht länger warten – aufdecken', onclick: function () { send({ t: 'reveal' }); } }));
-    } else if (S.played) {
+    } else if (S.played && !S.solo) {
       add(el('div', { class: 'status', text: 'Dein Meme liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
     }
-    var canPlay = !judge && !S.played;
+    var canPlay = (!judge || S.solo) && !S.played;
     if (canPlay || !S.tossed) {
       add(el('h2', { text: canPlay ? 'Deine Memes – welches passt zum Satz?' : 'Deine Memes – eins darfst du noch wegwerfen' }));
       if (chosen) add(big(chosen.url));
@@ -521,7 +525,7 @@ function tv() {
   col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
   var mid = el('div', { class: 'tvmid' });
   if (S.phase === 'play') {
-    var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
+    var players = S.players.filter(function (p) { return p.on && (S.solo || p.id !== S.judge); });
     var done = players.filter(function (p) { return p.done; }).length;
     mid.appendChild(el('div', { class: 'status', text: 'Legt euer bestes Meme! ' + done + ' von ' + players.length + ' liegen.' }));
   } else {
