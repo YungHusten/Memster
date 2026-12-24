@@ -401,15 +401,13 @@ const H = {
     if (!waiting(r).length) reveal(r);
     push(r);
   },
-  // ein Bild pro Runde wegwerfen und sofort ein neues ziehen
+  // ein Bild pro Runde wegwerfen, das neue gibt es zur naechsten Runde
   toss(ws, m, r, p) {
     if (r.phase !== 'play' || r.tossed.has(p.id)) return;
     const i = p.hand.indexOf(m.card);
     if (i < 0) return;
     r.imgDiscard.push(p.hand.splice(i, 1)[0]);
-    r.tossed.add(p.id);
-    const c = drawImg(r);
-    if (c !== undefined) p.hand.push(c);
+    r.tossed.add(p.id); // Ersatz kommt erst beim Auffuellen zur naechsten Runde
     push(r);
   },
   reveal(ws, m, r, p) {

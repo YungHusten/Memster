@@ -489,7 +489,7 @@ function game() {
       add(grid);
       setBar(
         canPlay ? el('button', { text: 'Dieses Meme legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel }); sel = null; } }) : null,
-        S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen und neu ziehen (1× pro Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
+        S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen (1× pro Runde, Ersatz nächste Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
     }
   } else if (S.phase === 'judge') {
     if (judge || !tvMode) {
