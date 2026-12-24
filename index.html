@@ -99,8 +99,7 @@ var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toas
 var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
 // Vorauswahlen fuer Reddit. Jede ist eine Liste von Subreddits; pro Abruf wird zufaellig daraus gezogen.
 var PRESETS = [
-  ['Leere Vorlagen', ['MemeTemplatesOfficial', 'blankmemetemplates']],
-  ['Reaktionen', ['reactionpics', 'wtfstockphotos', 'photoshopbattles']],
+  ['Reaktionen', ['MemeTemplatesOfficial', 'blankmemetemplates', 'reactionpics', 'wtfstockphotos', 'photoshopbattles']],
   ['Schräge Fotos', ['hmmm', 'blursedimages', 'cursedimages', 'photoshopbattles', 'wtfstockphotos']],
   ['Tiere', ['AnimalsBeingDerps', 'AnimalsBeingJerks', 'WhatsWrongWithYourDog', 'cats', 'rarepuppers']],
   ['Pannen', ['Wellthatsucks', 'mildlyinfuriating', 'CrappyDesign', 'onejob', 'NotMyJob']],
@@ -112,7 +111,7 @@ var PRESETS = [
   PRESETS.forEach(function (p) { p[1].forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); }); });
   PRESETS.push(['🎲 Zufall aus allem', all]);
 })();
-var SUB_BLANK = PRESETS[0][1].join('+'), deadSub = {};
+var SUB_BLANK = PRESETS[PRESETS.length - 1][1].join('+'), deadSub = {}; // Start: Zufall aus allem
 var redditNote = '';
 var subVal = SUB_BLANK, wantVal = 100, seenUrls = {}, cursors = {};
 var favs = [];
