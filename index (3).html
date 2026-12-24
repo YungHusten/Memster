@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14121f">
+<title>Memster</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root{--bg:#14121f;--panel:#211e33;--line:#35304f;--ink:#f3f0ff;--dim:#a39cc4;--acc:#ffd23f;--acc2:#3ddc97;--bad:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{min-height:100vh;min-height:100dvh;padding:calc(12px + env(safe-area-inset-top)) 12px calc(96px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
+h1{font-size:44px;margin:32px 0 4px;letter-spacing:-1px;text-align:center}
+h1 span{color:var(--acc)}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:20px 0 8px}
+p{margin:6px 0}.dim{color:var(--dim)}.center{text-align:center}.small{font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+input,textarea,select{width:100%;background:#14121f;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:12px;font:inherit;margin:6px 0}
+textarea{min-height:90px;resize:vertical}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 16px;background:var(--acc);color:#221a00;width:100%;margin:6px 0;min-height:48px}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:600}
+button.on{border-color:var(--acc);color:var(--acc)}
+button.mini{width:auto;min-height:36px;padding:6px 12px;margin:0;font-size:13px}
+button.link{background:none;color:var(--dim);font-weight:500;text-decoration:underline;min-height:40px}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.code{font-size:46px;font-weight:800;letter-spacing:.2em;text-align:center;color:var(--acc);margin:4px 0}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.top .info{flex:1;min-width:0;font-size:14px;color:var(--dim)}
+.top .info b{color:var(--ink)}
+.pl{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.pl:last-child{border:0}.pl.off{opacity:.45}.pl b{color:var(--acc)}
+.meme{width:100%;max-height:46vh;object-fit:contain;background:#000;border-radius:14px;display:block;margin:10px 0}
+.card{background:#fff;color:#15131f;border-radius:12px;padding:14px;margin:8px 0;font-weight:600;border:3px solid transparent}
+.card.sel{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,210,63,.35)}
+.card.win{border-color:var(--acc2);background:#eafff5}
+.card small{display:block;margin-top:6px;font-weight:500;color:#6a6585}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.bar>div{max-width:536px;margin:0 auto}
+.status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
+.big{font-size:20px;font-weight:700;text-align:center;padding:28px 12px}
+.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#fff;color:#111;padding:10px 16px;border-radius:10px;font-weight:600;z-index:30;max-width:90%;text-align:center}
+.toast.bad{background:var(--bad);color:#fff}
+label.tog{display:flex;align-items:center;gap:10px;padding:8px 0}
+label.tog input{width:22px;height:22px;margin:0;flex:none}
+.trophy{font-size:64px;text-align:center;margin:10px 0 0}
+.sheet{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.6);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:var(--bg);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-width:560px;max-height:88vh;overflow-y:auto;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+/* ---------- Fernseher ---------- */
+body.tv{max-width:none;padding:3vh 2.5vw;font-size:2.7vh;height:100vh;overflow:hidden}
+body.tv h1{font-size:9vh;margin:0}
+body.tv h2{font-size:2.2vh;margin:2vh 0 1vh}
+body.tv .code{font-size:20vh;line-height:1.1}
+.tvgrid{display:flex;gap:2.5vw;height:94vh}
+.tvleft{flex:1.25;background:#000;border-radius:2.5vh;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.tvleft img{max-width:100%;max-height:100%;object-fit:contain}
+.tvright{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.tvhead{font-size:3.2vh;font-weight:700;margin-bottom:1vh}
+.tvhead span{color:var(--acc)}
+body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
+body.tv .card{font-size:2.7vh;padding:1.5vh 1.2vw;margin:.9vh 0;border-width:.5vh}
+body.tv .many .card{font-size:2.1vh;padding:1vh 1vw;margin:.6vh 0}
+body.tv .card small{font-size:.75em;margin-top:.4vh}
+.tvscores{margin-top:auto;display:flex;flex-wrap:wrap;gap:1vh 1vw;padding-top:1.5vh}
+.tvscores div{background:var(--panel);border:1px solid var(--line);border-radius:99vh;padding:.7vh 1.3vw;font-size:2.5vh;white-space:nowrap}
+.tvscores div.off{opacity:.4}.tvscores b{color:var(--acc)}
+.tvscores div.judge{border-color:var(--acc)}
+.tvlobby{display:flex;flex-direction:column;align-items:center;justify-content:center;height:94vh;text-align:center}
+.tvx{position:fixed;right:1vw;bottom:1vh;width:auto;min-height:0;padding:.6vh 1vw;font-size:1.8vh;opacity:.5;background:transparent;color:var(--dim);border:1px solid var(--line);margin:0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+var LS = 'memster-seat', LSTV = 'memster-tv';
+var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
+var menu = false, showImg = false;
+var seat = null, tvCode = null;
+try { seat = JSON.parse(localStorage.getItem(LS) || 'null'); tvCode = localStorage.getItem(LSTV) || null; } catch (e) {}
+var qs = {};
+location.search.replace(/[?&]([^=&]+)=([^&]*)/g, function (_, k, v) { qs[k] = decodeURIComponent(v); });
+if (qs.tv) { tvCode = qs.tv.toUpperCase(); seat = null; }
+var app = document.getElementById('app');
+
+function el(tag, attrs) {
+  var n = document.createElement(tag);
+  for (var k in attrs || {}) {
+    if (k === 'text') n.textContent = attrs[k];
+    else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), attrs[k]);
+    else if (k === 'class') n.className = attrs[k];
+    else if (attrs[k] === true) n.setAttribute(k, '');
+    else if (attrs[k] !== false && attrs[k] != null) n.setAttribute(k, attrs[k]);
+  }
+  for (var i = 2; i < arguments.length; i++) {
+    var c = arguments[i];
+    if (c == null || c === false) continue;
+    n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return n;
+}
+function add() { for (var i = 0; i < arguments.length; i++) if (arguments[i]) app.appendChild(arguments[i]); }
+function store(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+function toast(msg, bad) {
+  var old = document.querySelector('.toast'); if (old) old.parentNode.removeChild(old);
+  document.body.appendChild(el('div', { class: 'toast' + (bad ? ' bad' : ''), text: msg }));
+  clearTimeout(toastT);
+  toastT = setTimeout(function () { var t = document.querySelector('.toast'); if (t) t.parentNode.removeChild(t); }, 3200);
+}
+function send(o) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else queue.push(o);
+}
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = function () {
+    if (tvCode) ws.send(JSON.stringify({ t: 'tv', code: tvCode }));
+    else if (seat) ws.send(JSON.stringify({ t: 'rejoin', code: seat.code, pid: seat.pid, key: seat.key }));
+    while (queue.length) ws.send(JSON.stringify(queue.shift()));
+  };
+  ws.onmessage = function (ev) {
+    var m = JSON.parse(ev.data);
+    if (m.t === 'state') { var ph = S && S.phase + S.round; S = m; if (ph !== m.phase + m.round) { sel = null; pick = null; } render(); }
+    else if (m.t === 'joined') { seat = { code: m.code, pid: m.pid, key: m.key }; store(LS, JSON.stringify(seat)); }
+    else if (m.t === 'gone') { seat = null; tvCode = null; S = null; menu = false; store(LS, null); store(LSTV, null); render(); }
+    else if (m.t === 'error') { busy = false; toast(m.msg, true); render(); }
+    else if (m.t === 'info') { busy = false; toast(m.msg); render(); }
+  };
+  ws.onclose = function () { setTimeout(connect, 1500); };
+}
+setInterval(function () { if (ws && ws.readyState === 1) ws.send('{"t":"ping"}'); }, 25000);
+
+/* ---------- Bilder laden: zuerst direkt vom Handy, sonst ueber den Server ---------- */
+function getJson(url) {
+  return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+}
+function loadImgflip() {
+  busy = true; render();
+  getJson('https://api.imgflip.com/get_memes')
+    .then(function (j) { send({ t: 'addImages', urls: j.data.memes.map(function (m) { return m.url; }) }); })
+    .catch(function () { send({ t: 'fetchImages', source: 'imgflip' }); });
+}
+function loadReddit(sub, want) {
+  sub = sub.replace(/\s+/g, '').replace(/^\/?r\//i, '').replace(/,/g, '+');
+  if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return toast('Subreddit-Namen prüfen (z. B. memes+ich_iel)', true);
+  busy = true; render();
+  var out = [], after = '', page = 0;
+  function step() {
+    return getJson('https://www.reddit.com/r/' + sub + '/top.json?t=month&limit=100&raw_json=1&after=' + after).then(function (j) {
+      j.data.children.forEach(function (c) {
+        var d = c.data;
+        if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '')) out.push(d.url);
+      });
+      after = j.data.after; page++;
+      if (after && out.length < want && page < 8) return step();
+    });
+  }
+  step().catch(function () {}).then(function () {
+    if (out.length) send({ t: 'addImages', urls: out.slice(0, want) });
+    else send({ t: 'fetchImages', source: 'reddit', sub: sub, want: want });
+  });
+}
+
+/* ---------- Grundgeruest ---------- */
+function render() {
+  var y = window.pageYOffset;
+  app.textContent = '';
+  ['.bar', '.sheet', '.tvx'].forEach(function (q) { var n = document.querySelector(q); if (n) n.parentNode.removeChild(n); });
+  var isTv = !!(S && S.you === null);
+  document.body.className = isTv ? 'tv' : '';
+  if (!S) home(); else if (isTv) tv(); else if (S.phase === 'lobby') lobby(); else game();
+  if (S && !isTv && menu) sheet();
+  window.scrollTo(0, y);
+}
+function setBar() {
+  var inner = el('div');
+  for (var i = 0; i < arguments.length; i++) if (arguments[i]) inner.appendChild(arguments[i]);
+  if (inner.childNodes.length) document.body.appendChild(el('div', { class: 'bar' }, inner));
+}
+function nameOf(id) {
+  for (var i = 0; i < S.players.length; i++) if (S.players[i].id === id) return S.players[i].name;
+  return '?';
+}
+function me() {
+  for (var i = 0; i < S.players.length; i++) if (S.players[i].id === S.you) return S.players[i];
+  return { score: 0 };
+}
+function meme() {
+  return el('img', { class: 'meme', src: S.image, referrerpolicy: 'no-referrer', alt: 'Meme-Bild dieser Runde',
+    onerror: function () { this.alt = 'Bild lädt nicht – der Richter kann es tauschen.'; } });
+}
+function share() {
+  var link = location.origin + '/?raum=' + S.code;
+  if (navigator.share) navigator.share({ title: 'Memster', text: 'Spiel mit bei Memster! Raum ' + S.code, url: link }).catch(function () {});
+  else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link kopiert'); });
+  else toast(link);
+}
+
+/* ---------- Startseite ---------- */
+function home() {
+  var saved = ''; try { saved = localStorage.getItem('memster-name') || ''; } catch (e) {}
+  var name = el('input', { placeholder: 'Dein Name', maxlength: 16, value: saved, autocomplete: 'off' });
+  var code = el('input', { placeholder: 'Raumcode', maxlength: 4, autocapitalize: 'characters', autocomplete: 'off', value: (qs.raum || '').toUpperCase() });
+  function go(o) {
+    var n = name.value.trim();
+    if (!n) return toast('Bitte einen Namen eingeben.', true);
+    store('memster-name', n);
+    o.name = n; send(o);
+  }
+  add(
+    el('h1', {}, 'Mem', el('span', { text: 'ster' })),
+    el('p', { class: 'dim center', text: 'Ein Bild, sieben Karten, ein Richter. Wer hat den besten Spruch?' }),
+    el('div', { class: 'panel' }, name),
+    el('div', { class: 'panel' },
+      el('h2', { text: 'Mitspielen', style: 'margin-top:0' }), code,
+      el('button', { text: 'Raum beitreten', onclick: function () { go({ t: 'join', code: code.value }); } }),
+      el('button', { class: 'link', text: 'Dieses Gerät ist der Fernseher', onclick: function () {
+        var c = code.value.trim().toUpperCase();
+        if (c.length !== 4) return toast('Erst oben den Raumcode eingeben.', true);
+        tvCode = c; store(LSTV, c); send({ t: 'tv', code: c });
+      } })),
+    el('div', { class: 'panel' },
+      el('h2', { text: 'Gastgeber', style: 'margin-top:0' }),
+      el('button', { class: 'sec', text: 'Neuen Raum erstellen', onclick: function () { go({ t: 'create' }); } }))
+  );
+}
+
+/* ---------- Lobby (Handy) ---------- */
+function tvHelp() {
+  return el('p', { class: 'dim small', text: S.tvs
+    ? '✓ Fernseher verbunden' + (S.tvs > 1 ? ' (' + S.tvs + ')' : '') + '. Bild, Punkte und Karten laufen dort, am Handy nur die eigenen Karten.'
+    : 'Noch kein Fernseher verbunden. Am Fernseher ' + location.host + ' öffnen, Code ' + S.code + ' eintippen und „Dieses Gerät ist der Fernseher“ wählen.' });
+}
+function modeSwitch() {
+  return el('div', {},
+    el('div', { class: 'row' },
+      el('button', { class: 'sec' + (S.set.tv ? '' : ' on'), text: 'Ohne Fernseher', onclick: function () { send({ t: 'tvMode', on: false }); } }),
+      el('button', { class: 'sec' + (S.set.tv ? ' on' : ''), text: 'Mit Fernseher', onclick: function () { send({ t: 'tvMode', on: true }); } })),
+    S.set.tv ? tvHelp() : el('p', { class: 'dim small', text: 'Jeder sieht alles auf dem eigenen Handy.' }));
+}
+function lobby() {
+  var host = S.host === S.you;
+  add(el('p', { class: 'dim center small', text: 'Raumcode' }), el('div', { class: 'code', text: S.code }),
+    el('button', { class: 'sec', text: 'Einladungslink teilen', onclick: share }));
+  var list = el('div', { class: 'panel' });
+  S.players.forEach(function (p) {
+    list.appendChild(el('div', { class: 'pl' + (p.on ? '' : ' off') },
+      el('span', { text: p.name + (p.id === S.host ? ' (Gastgeber)' : '') + (p.id === S.you ? ' – du' : '') + (p.on ? '' : ' · offline') }),
+      host && p.id !== S.you ? el('button', { class: 'sec mini', text: 'Entfernen', onclick: function () { send({ t: 'kick', pid: p.id }); } }) : null));
+  });
+  add(el('h2', { text: 'Spieler (' + S.players.length + ')' }), list);
+
+  if (!host) {
+    add(el('div', { class: 'status', text: 'Der Gastgeber stellt das Spiel ein. Gleich geht es los.' }),
+      el('p', { class: 'dim small', text: (S.set.tv ? 'Mit Fernseher' : 'Ohne Fernseher') + ' · ' + S.imgs + ' Bilder · Ziel: ' + S.set.goal + ' Punkte' }));
+    setBar(el('button', { class: 'sec', text: 'Raum verlassen', onclick: function () { send({ t: 'leave' }); } }));
+    return;
+  }
+  add(el('h2', { text: 'Spielart' }), el('div', { class: 'panel' }, modeSwitch()));
+
+  function saveSet() { send({ t: 'settings', family: fam.checked, adult: adu.checked, goal: goal.value }); }
+  var fam = el('input', { type: 'checkbox', checked: S.set.family, onchange: saveSet });
+  var adu = el('input', { type: 'checkbox', checked: S.set.adult, onchange: saveSet });
+  var goal = el('select', { onchange: saveSet });
+  [3, 5, 7, 10, 15].forEach(function (g) { goal.appendChild(el('option', { value: g, selected: g === S.set.goal, text: g + ' Punkte zum Sieg' })); });
+  var custom = el('textarea', { placeholder: 'Eigene Karten, eine pro Zeile (z. B. Insider aus eurer Runde)' });
+  add(el('h2', { text: 'Textkarten' }), el('div', { class: 'panel' },
+    el('label', { class: 'tog' }, fam, el('span', { text: 'Familientauglich (' + S.sizes.family + ' Karten)' })),
+    el('label', { class: 'tog' }, adu, el('span', { text: 'Derb, ab 18 (' + S.sizes.adult + ' Karten)' })),
+    goal, custom,
+    el('button', { class: 'sec', text: S.custom ? 'Eigene Karten ersetzen (' + S.custom + ' gespeichert)' : 'Eigene Karten speichern', onclick: function () {
+      send({ t: 'customCards', cards: custom.value.split('\n') }); toast('Gespeichert');
+    } })));
+
+  var sub = el('input', { value: 'memes+ich_iel', autocomplete: 'off', autocapitalize: 'none' });
+  var want = el('select');
+  [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, text: 'bis ' + n + ' Bilder' })); });
+  add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), el('div', { class: 'panel' },
+    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden', disabled: busy, onclick: loadImgflip }),
+    el('p', { class: 'dim small', text: 'Reddit: Subreddits mit + verbinden. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
+    el('div', { class: 'row' }, sub, want),
+    el('button', { class: 'sec', text: busy ? 'Lade …' : 'Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(sub.value, +want.value); } }),
+    S.imgs ? el('button', { class: 'sec', text: 'Alle Bilder entfernen', onclick: function () { send({ t: 'clearImages' }); } }) : null));
+  var n = S.players.filter(function (p) { return p.on; }).length;
+  setBar(el('button', { text: n < 3 ? 'Noch ' + (3 - n) + ' Spieler nötig' : (S.imgs ? 'Spiel starten' : 'Erst Bilder laden'), disabled: n < 3 || !S.imgs,
+    onclick: function () { send({ t: 'start' }); } }));
+}
+
+/* ---------- Menue (Handy, im Spiel): alles, was man nicht staendig braucht ---------- */
+function sheet() {
+  var host = S.host === S.you;
+  function close() { menu = false; render(); }
+  var box = el('div', { onclick: function (e) { e.stopPropagation(); } });
+  var list = el('div', { class: 'panel' });
+  S.players.slice().sort(function (a, b) { return b.score - a.score; }).forEach(function (p) {
+    list.appendChild(el('div', { class: 'pl' + (p.on ? '' : ' off') },
+      el('span', { text: (p.id === S.judge ? '⚖️ ' : '') + p.name + (p.id === S.you ? ' (du)' : '') + (S.phase === 'play' && p.done ? ' ✓' : '') + (p.on ? '' : ' · offline') }),
+      el('b', { text: p.score + ' / ' + S.set.goal })));
+  });
+  box.appendChild(el('h2', { text: 'Punktestand', style: 'margin-top:4px' }));
+  box.appendChild(list);
+  box.appendChild(el('h2', { text: 'Raum ' + S.code }));
+  box.appendChild(el('button', { class: 'sec', text: 'Einladungslink teilen', onclick: share }));
+  if (host) {
+    box.appendChild(el('h2', { text: 'Gastgeber' }));
+    box.appendChild(modeSwitch());
+    if (S.phase !== 'result') box.appendChild(el('button', { class: 'sec', text: 'Runde überspringen', onclick: function () { menu = false; send({ t: 'next' }); } }));
+    box.appendChild(el('button', { class: 'sec', text: 'Spiel beenden (zur Lobby)', onclick: function () { if (confirm('Spiel wirklich beenden?')) { menu = false; send({ t: 'toLobby' }); } } }));
+  }
+  box.appendChild(el('button', { class: 'sec', text: 'Raum verlassen', onclick: function () { if (confirm('Raum wirklich verlassen?')) { menu = false; send({ t: 'leave' }); } } }));
+  box.appendChild(el('button', { text: 'Schließen', onclick: close }));
+  document.body.appendChild(el('div', { class: 'sheet', onclick: close }, box));
+}
+
+/* ---------- Spiel (Handy) ---------- */
+function game() {
+  var host = S.host === S.you, judge = S.judge === S.you, tvMode = S.set.tv;
+  add(el('div', { class: 'top' },
+    el('div', { class: 'info' }, 'Runde ' + S.round + ' · Richter: ', el('b', { text: judge ? 'du' : nameOf(S.judge) }), ' · du: ', el('b', { text: me().score + '/' + S.set.goal })),
+    el('button', { class: 'sec mini', text: '☰ Menü', onclick: function () { menu = true; render(); } })));
+
+  // Ohne Fernseher immer das Bild, mit Fernseher nur auf Wunsch
+  if (S.image && (!tvMode || showImg)) add(meme());
+  if (S.image && tvMode) add(el('button', { class: 'link', text: showImg ? 'Bild ausblenden' : 'Bild auch hier zeigen', onclick: function () { showImg = !showImg; render(); } }));
+
+  if (S.phase === 'play') {
+    var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
+    var done = players.filter(function (p) { return p.done; }).length;
+    if (judge) {
+      add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' Karten liegen.' }));
+      add(el('button', { class: 'sec', text: 'Anderes Bild', disabled: done > 0, onclick: function () { send({ t: 'skipImage' }); } }));
+      if (done) add(el('button', { class: 'sec', text: 'Nicht länger warten – aufdecken', onclick: function () { send({ t: 'reveal' }); } }));
+    } else if (S.played) {
+      add(el('div', { class: 'status', text: 'Karte liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
+    } else {
+      add(el('h2', { text: tvMode ? 'Deine Karten – das Bild ist am Fernseher' : 'Deine Karten – wähle den besten Spruch' }));
+      S.hand.forEach(function (c) {
+        add(el('div', { class: 'card' + (sel === c.id ? ' sel' : ''), text: c.text, onclick: function () { sel = c.id; render(); } }));
+      });
+      setBar(el('button', { text: 'Karte legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel }); sel = null; } }));
+    }
+  } else if (S.phase === 'judge') {
+    if (judge || !tvMode) {
+      add(el('div', { class: 'status', text: judge ? 'Wähle die beste Karte.' : nameOf(S.judge) + ' entscheidet …' }));
+      S.table.forEach(function (c, i) {
+        add(el('div', { class: 'card' + (judge && pick === i ? ' sel' : ''), text: c.text, onclick: judge ? function () { pick = i; render(); } : null }));
+      });
+    } else add(el('div', { class: 'status big', text: nameOf(S.judge) + ' entscheidet – schau auf den Fernseher.' }));
+    if (judge) setBar(el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } }));
+  } else {
+    var mine = S.winner === S.you;
+    if (S.over) add(el('div', { class: 'trophy', text: '🏆' }), el('p', { class: 'center', style: 'font-size:22px;font-weight:800', text: (mine ? 'Du gewinnst' : nameOf(S.winner) + ' gewinnt') + ' das Spiel!' }));
+    else add(el('div', { class: 'status' + (tvMode ? ' big' : ''), text: mine ? 'Dein Punkt!' : 'Punkt für ' + nameOf(S.winner) + '!' }));
+    if (!tvMode) S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); }).forEach(function (c) {
+      add(el('div', { class: 'card' + (c.win ? ' win' : '') }, c.text, el('small', { text: (c.win ? '★ ' : '') + c.name })));
+    });
+    if (S.over) {
+      if (!tvMode) {
+        var rank = el('div', { class: 'panel' });
+        S.players.slice().sort(function (a, b) { return b.score - a.score; }).forEach(function (p) {
+          rank.appendChild(el('div', { class: 'pl' }, el('span', { text: p.name }), el('b', { text: String(p.score) })));
+        });
+        add(el('h2', { text: 'Endstand' }), rank);
+      }
+      setBar(host ? el('button', { text: 'Neues Spiel (zur Lobby)', onclick: function () { send({ t: 'toLobby' }); } }) : null);
+    } else if (judge || host) setBar(el('button', { text: 'Nächste Runde', onclick: function () { send({ t: 'next' }); } }));
+    else add(el('p', { class: 'dim center small', text: 'Der Richter startet die nächste Runde.' }));
+  }
+}
+
+/* ---------- Fernseher ---------- */
+function tvScores() {
+  var box = el('div', { class: 'tvscores' });
+  S.players.forEach(function (p) {
+    box.appendChild(el('div', { class: (p.on ? '' : 'off ') + (p.id === S.judge ? 'judge' : '') },
+      (p.id === S.judge ? '⚖️ ' : (S.phase === 'play' && p.done ? '✓ ' : '')) + p.name + ' ', el('b', { text: String(p.score) })));
+  });
+  return box;
+}
+function tv() {
+  document.body.appendChild(el('button', { class: 'tvx', text: 'Fernseher trennen', onclick: function () { send({ t: 'tvOff' }); } }));
+  if (S.phase === 'lobby') {
+    var names = S.players.map(function (p) { return p.name; }).join(' · ');
+    add(el('div', { class: 'tvlobby' },
+      el('h1', {}, 'Mem', el('span', { text: 'ster' })),
+      el('p', { class: 'dim', text: 'Am Handy ' + location.host + ' öffnen und diesen Code eingeben:' }),
+      el('div', { class: 'code', text: S.code }),
+      el('h2', { text: S.players.length + ' Spieler' }),
+      el('p', { text: names || 'Noch niemand da' }),
+      el('p', { class: 'dim', text: S.set.tv ? 'Der Gastgeber startet das Spiel am Handy.' : 'Hinweis: Der Gastgeber muss in der Lobby „Mit Fernseher“ wählen.' })));
+    return;
+  }
+  var right = el('div', { class: 'tvright' });
+  right.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal));
+  if (S.phase === 'play') {
+    var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
+    var done = players.filter(function (p) { return p.done; }).length;
+    right.appendChild(el('div', { class: 'status', text: 'Legt euren besten Spruch! ' + done + ' von ' + players.length + ' Karten liegen.' }));
+  } else {
+    var over = S.phase === 'result';
+    right.appendChild(el('div', { class: 'status', text: !over ? nameOf(S.judge) + ' entscheidet …'
+      : (S.over ? '🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : 'Punkt für ' + nameOf(S.winner) + '!') }));
+    var cards = el('div', { class: S.table.length > 5 ? 'many' : '' });
+    var t = over ? S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); }) : S.table;
+    t.forEach(function (c) {
+      cards.appendChild(el('div', { class: 'card' + (c.win ? ' win' : '') }, c.text, over ? el('small', { text: (c.win ? '★ ' : '') + c.name }) : null));
+    });
+    right.appendChild(cards);
+  }
+  right.appendChild(tvScores());
+  add(el('div', { class: 'tvgrid' },
+    el('div', { class: 'tvleft' }, S.image ? el('img', { src: S.image, referrerpolicy: 'no-referrer', alt: '' }) : null), right));
+}
+render();
+connect();
+</script>
+</body>
+</html>
