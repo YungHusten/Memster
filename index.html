@@ -41,6 +41,14 @@ button:disabled{opacity:.4}
 .card.sel{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,210,63,.35)}
 .card.win{border-color:var(--acc2);background:#eafff5}
 .card small{display:block;margin-top:6px;font-weight:500;color:#6a6585}
+.prompt{background:#fff;color:#15131f;border-radius:14px;padding:16px;margin:8px 0;font-size:19px;font-weight:800;text-align:center;border-bottom:5px solid var(--acc)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.tile{position:relative;background:#000;border-radius:12px;border:3px solid transparent;overflow:hidden}
+.tile:before{content:"";display:block;padding-top:100%}
+.tile img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}
+.tile.sel{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,210,63,.35)}
+.tile.win{border-color:var(--acc2)}
+.tile span{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);font-size:13px;font-weight:600;padding:4px 8px;text-align:center}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>div{max-width:536px;margin:0 auto}
 .status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
@@ -57,16 +65,17 @@ body.tv{max-width:none;padding:3vh 2.5vw;font-size:2.7vh;height:100vh;overflow:h
 body.tv h1{font-size:9vh;margin:0}
 body.tv h2{font-size:2.2vh;margin:2vh 0 1vh}
 body.tv .code{font-size:20vh;line-height:1.1}
-.tvgrid{display:flex;gap:2.5vw;height:94vh}
-.tvleft{flex:1.25;background:#000;border-radius:2.5vh;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.tvleft img{max-width:100%;max-height:100%;object-fit:contain}
-.tvright{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.tvcol{display:flex;flex-direction:column;height:94vh}
+body.tv .prompt{font-size:5vh;padding:2.5vh 2vw;border-radius:2.5vh;margin:1vh 0;border-bottom-width:.9vh}
+.tvmid{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.tvmid .status{font-size:5vh !important;padding:4vh 3vw !important;text-align:center}
+.tvpics{display:grid;gap:1.5vh;width:100%;height:100%}
+.tvpics .tile{border-width:.7vh;border-radius:2vh;min-height:0}
+.tvpics .tile:before{display:none}
+.tvpics .tile span{font-size:2.6vh;padding:.6vh 1vw}
 .tvhead{font-size:3.2vh;font-weight:700;margin-bottom:1vh}
 .tvhead span{color:var(--acc)}
 body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
-body.tv .card{font-size:2.7vh;padding:1.5vh 1.2vw;margin:.9vh 0;border-width:.5vh}
-body.tv .many .card{font-size:2.1vh;padding:1vh 1vw;margin:.6vh 0}
-body.tv .card small{font-size:.75em;margin-top:.4vh}
 .tvscores{margin-top:auto;display:flex;flex-wrap:wrap;gap:1vh 1vw;padding-top:1.5vh}
 .tvscores div{background:var(--panel);border:1px solid var(--line);border-radius:99vh;padding:.7vh 1.3vw;font-size:2.5vh;white-space:nowrap}
 .tvscores div.off{opacity:.4}.tvscores b{color:var(--acc)}
@@ -81,7 +90,7 @@ body.tv .card small{font-size:.75em;margin-top:.4vh}
 'use strict';
 var LS = 'memster-seat', LSTV = 'memster-tv';
 var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
-var menu = false, showImg = false;
+var menu = false;
 var seat = null, tvCode = null;
 try { seat = JSON.parse(localStorage.getItem(LS) || 'null'); tvCode = localStorage.getItem(LSTV) || null; } catch (e) {}
 var qs = {};
@@ -190,9 +199,12 @@ function me() {
   for (var i = 0; i < S.players.length; i++) if (S.players[i].id === S.you) return S.players[i];
   return { score: 0 };
 }
-function meme() {
-  return el('img', { class: 'meme', src: S.image, referrerpolicy: 'no-referrer', alt: 'Meme-Bild dieser Runde',
-    onerror: function () { this.alt = 'Bild lädt nicht – der Richter kann es tauschen.'; } });
+function tile(url, cls, label, onclick) {
+  return el('div', { class: 'tile' + (cls ? ' ' + cls : ''), onclick: onclick || null },
+    el('img', { src: url, referrerpolicy: 'no-referrer', alt: 'Meme', loading: 'lazy' }), label ? el('span', { text: label }) : null);
+}
+function big(url) {
+  return el('img', { class: 'meme', src: url, referrerpolicy: 'no-referrer', alt: 'Ausgewähltes Meme' });
 }
 function share() {
   var link = location.origin + '/?raum=' + S.code;
@@ -214,7 +226,7 @@ function home() {
   }
   add(
     el('h1', {}, 'Mem', el('span', { text: 'ster' })),
-    el('p', { class: 'dim center', text: 'Ein Bild, sieben Karten, ein Richter. Wer hat den besten Spruch?' }),
+    el('p', { class: 'dim center', text: 'Ein Satz, fünf Memes, ein Richter. Wer legt das passende Bild?' }),
     el('div', { class: 'panel' }, name),
     el('div', { class: 'panel' },
       el('h2', { text: 'Mitspielen', style: 'margin-top:0' }), code,
@@ -233,7 +245,7 @@ function home() {
 /* ---------- Lobby (Handy) ---------- */
 function tvHelp() {
   return el('p', { class: 'dim small', text: S.tvs
-    ? '✓ Fernseher verbunden' + (S.tvs > 1 ? ' (' + S.tvs + ')' : '') + '. Bild, Punkte und Karten laufen dort, am Handy nur die eigenen Karten.'
+    ? '✓ Fernseher verbunden' + (S.tvs > 1 ? ' (' + S.tvs + ')' : '') + '. Satz, gelegte Memes und Punkte laufen dort, am Handy nur die eigenen Bilder.'
     : 'Noch kein Fernseher verbunden. Am Fernseher ' + location.host + ' öffnen, Code ' + S.code + ' eintippen und „Dieses Gerät ist der Fernseher“ wählen.' });
 }
 function modeSwitch() {
@@ -268,12 +280,12 @@ function lobby() {
   var adu = el('input', { type: 'checkbox', checked: S.set.adult, onchange: saveSet });
   var goal = el('select', { onchange: saveSet });
   [3, 5, 7, 10, 15].forEach(function (g) { goal.appendChild(el('option', { value: g, selected: g === S.set.goal, text: g + ' Punkte zum Sieg' })); });
-  var custom = el('textarea', { placeholder: 'Eigene Karten, eine pro Zeile (z. B. Insider aus eurer Runde)' });
-  add(el('h2', { text: 'Textkarten' }), el('div', { class: 'panel' },
-    el('label', { class: 'tog' }, fam, el('span', { text: 'Familientauglich (' + S.sizes.family + ' Karten)' })),
-    el('label', { class: 'tog' }, adu, el('span', { text: 'Derb, ab 18 (' + S.sizes.adult + ' Karten)' })),
+  var custom = el('textarea', { placeholder: 'Eigene Sätze, einer pro Zeile (z. B. Insider aus eurer Runde)' });
+  add(el('h2', { text: 'Sätze' }), el('div', { class: 'panel' },
+    el('label', { class: 'tog' }, fam, el('span', { text: 'Familientauglich (' + S.sizes.family + ' Sätze)' })),
+    el('label', { class: 'tog' }, adu, el('span', { text: 'Derb, ab 18 (' + S.sizes.adult + ' Sätze)' })),
     goal, custom,
-    el('button', { class: 'sec', text: S.custom ? 'Eigene Karten ersetzen (' + S.custom + ' gespeichert)' : 'Eigene Karten speichern', onclick: function () {
+    el('button', { class: 'sec', text: S.custom ? 'Eigene Sätze ersetzen (' + S.custom + ' gespeichert)' : 'Eigene Sätze speichern', onclick: function () {
       send({ t: 'customCards', cards: custom.value.split('\n') }); toast('Gespeichert');
     } })));
 
@@ -287,7 +299,8 @@ function lobby() {
     el('button', { class: 'sec', text: busy ? 'Lade …' : 'Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(sub.value, +want.value); } }),
     S.imgs ? el('button', { class: 'sec', text: 'Alle Bilder entfernen', onclick: function () { send({ t: 'clearImages' }); } }) : null));
   var n = S.players.filter(function (p) { return p.on; }).length;
-  setBar(el('button', { text: n < 3 ? 'Noch ' + (3 - n) + ' Spieler nötig' : (S.imgs ? 'Spiel starten' : 'Erst Bilder laden'), disabled: n < 3 || !S.imgs,
+  var need = Math.max(n, 3) * (S.hand_size + 2);
+  setBar(el('button', { text: n < 3 ? 'Noch ' + (3 - n) + ' Spieler nötig' : (S.imgs >= need ? 'Spiel starten' : 'Erst Bilder laden (mind. ' + need + ')'), disabled: n < 3 || S.imgs < need,
     onclick: function () { send({ t: 'start' }); } }));
 }
 
@@ -323,42 +336,57 @@ function game() {
   add(el('div', { class: 'top' },
     el('div', { class: 'info' }, 'Runde ' + S.round + ' · Richter: ', el('b', { text: judge ? 'du' : nameOf(S.judge) }), ' · du: ', el('b', { text: me().score + '/' + S.set.goal })),
     el('button', { class: 'sec mini', text: '☰ Menü', onclick: function () { menu = true; render(); } })));
-
-  // Ohne Fernseher immer das Bild, mit Fernseher nur auf Wunsch
-  if (S.image && (!tvMode || showImg)) add(meme());
-  if (S.image && tvMode) add(el('button', { class: 'link', text: showImg ? 'Bild ausblenden' : 'Bild auch hier zeigen', onclick: function () { showImg = !showImg; render(); } }));
+  // Der Satz der Runde liegt in der Mitte
+  if (S.caption) add(el('div', { class: 'prompt', text: S.caption }));
 
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
     var done = players.filter(function (p) { return p.done; }).length;
+    var chosen = null;
+    S.hand.forEach(function (c) { if (c.id === sel) chosen = c; });
+    if (!chosen) sel = null;
     if (judge) {
-      add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' Karten liegen.' }));
-      add(el('button', { class: 'sec', text: 'Anderes Bild', disabled: done > 0, onclick: function () { send({ t: 'skipImage' }); } }));
+      add(el('div', { class: 'status', text: 'Du bist Richter. ' + done + ' von ' + players.length + ' Memes liegen.' }));
+      add(el('button', { class: 'sec', text: 'Anderer Satz', disabled: done > 0, onclick: function () { send({ t: 'skipCard' }); } }));
       if (done) add(el('button', { class: 'sec', text: 'Nicht länger warten – aufdecken', onclick: function () { send({ t: 'reveal' }); } }));
     } else if (S.played) {
-      add(el('div', { class: 'status', text: 'Karte liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
-    } else {
-      add(el('h2', { text: tvMode ? 'Deine Karten – das Bild ist am Fernseher' : 'Deine Karten – wähle den besten Spruch' }));
+      add(el('div', { class: 'status', text: 'Dein Meme liegt. Warte auf die anderen (' + done + '/' + players.length + ').' }));
+    }
+    var canPlay = !judge && !S.played;
+    if (canPlay || !S.tossed) {
+      add(el('h2', { text: canPlay ? 'Deine Memes – welches passt zum Satz?' : 'Deine Memes – eins darfst du noch wegwerfen' }));
+      if (chosen) add(big(chosen.url));
+      var grid = el('div', { class: 'grid' });
       S.hand.forEach(function (c) {
-        add(el('div', { class: 'card' + (sel === c.id ? ' sel' : ''), text: c.text, onclick: function () { sel = c.id; render(); } }));
+        grid.appendChild(tile(c.url, sel === c.id ? 'sel' : '', null, function () { sel = c.id; render(); }));
       });
-      setBar(el('button', { text: 'Karte legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel }); sel = null; } }));
+      add(grid);
+      setBar(
+        canPlay ? el('button', { text: 'Dieses Meme legen', disabled: sel === null, onclick: function () { send({ t: 'play', card: sel }); sel = null; } }) : null,
+        S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen und neu ziehen (1× pro Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
     }
   } else if (S.phase === 'judge') {
     if (judge || !tvMode) {
-      add(el('div', { class: 'status', text: judge ? 'Wähle die beste Karte.' : nameOf(S.judge) + ' entscheidet …' }));
+      add(el('div', { class: 'status', text: judge ? 'Wähle das beste Meme.' : nameOf(S.judge) + ' entscheidet …' }));
+      if (judge && pick !== null && S.table[pick]) add(big(S.table[pick].url));
+      var g2 = el('div', { class: 'grid' });
       S.table.forEach(function (c, i) {
-        add(el('div', { class: 'card' + (judge && pick === i ? ' sel' : ''), text: c.text, onclick: judge ? function () { pick = i; render(); } : null }));
+        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : '', null, judge ? function () { pick = i; render(); } : null));
       });
+      add(g2);
     } else add(el('div', { class: 'status big', text: nameOf(S.judge) + ' entscheidet – schau auf den Fernseher.' }));
     if (judge) setBar(el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } }));
   } else {
     var mine = S.winner === S.you;
     if (S.over) add(el('div', { class: 'trophy', text: '🏆' }), el('p', { class: 'center', style: 'font-size:22px;font-weight:800', text: (mine ? 'Du gewinnst' : nameOf(S.winner) + ' gewinnt') + ' das Spiel!' }));
     else add(el('div', { class: 'status' + (tvMode ? ' big' : ''), text: mine ? 'Dein Punkt!' : 'Punkt für ' + nameOf(S.winner) + '!' }));
-    if (!tvMode) S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); }).forEach(function (c) {
-      add(el('div', { class: 'card' + (c.win ? ' win' : '') }, c.text, el('small', { text: (c.win ? '★ ' : '') + c.name })));
-    });
+    if (!tvMode) {
+      var sorted = S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); });
+      if (sorted[0]) add(big(sorted[0].url));
+      var g3 = el('div', { class: 'grid' });
+      sorted.forEach(function (c) { g3.appendChild(tile(c.url, c.win ? 'win' : '', (c.win ? '★ ' : '') + c.name)); });
+      add(g3);
+    }
     if (S.over) {
       if (!tvMode) {
         var rank = el('div', { class: 'panel' });
@@ -395,26 +423,25 @@ function tv() {
       el('p', { class: 'dim', text: S.set.tv ? 'Der Gastgeber startet das Spiel am Handy.' : 'Hinweis: Der Gastgeber muss in der Lobby „Mit Fernseher“ wählen.' })));
     return;
   }
-  var right = el('div', { class: 'tvright' });
-  right.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal));
+  var col = el('div', { class: 'tvcol' });
+  var over = S.phase === 'result';
+  var line = S.phase === 'play' ? '' : (!over ? ' · ' + nameOf(S.judge) + ' entscheidet …' : (S.over ? ' · 🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : ' · Punkt für ' + nameOf(S.winner) + '!'));
+  col.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal + line));
+  col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
+  var mid = el('div', { class: 'tvmid' });
   if (S.phase === 'play') {
     var players = S.players.filter(function (p) { return p.on && p.id !== S.judge; });
     var done = players.filter(function (p) { return p.done; }).length;
-    right.appendChild(el('div', { class: 'status', text: 'Legt euren besten Spruch! ' + done + ' von ' + players.length + ' Karten liegen.' }));
+    mid.appendChild(el('div', { class: 'status', text: 'Legt euer bestes Meme! ' + done + ' von ' + players.length + ' liegen.' }));
   } else {
-    var over = S.phase === 'result';
-    right.appendChild(el('div', { class: 'status', text: !over ? nameOf(S.judge) + ' entscheidet …'
-      : (S.over ? '🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : 'Punkt für ' + nameOf(S.winner) + '!') }));
-    var cards = el('div', { class: S.table.length > 5 ? 'many' : '' });
-    var t = over ? S.table.slice().sort(function (a, b) { return (b.win ? 1 : 0) - (a.win ? 1 : 0); }) : S.table;
-    t.forEach(function (c) {
-      cards.appendChild(el('div', { class: 'card' + (c.win ? ' win' : '') }, c.text, over ? el('small', { text: (c.win ? '★ ' : '') + c.name }) : null));
-    });
-    right.appendChild(cards);
+    var n = S.table.length, cols = n <= 4 ? n : (n <= 10 ? Math.ceil(n / 2) : Math.ceil(n / 3));
+    var pics = el('div', { class: 'tvpics', style: 'grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + Math.ceil(n / cols) + ',1fr)' });
+    S.table.forEach(function (c) { pics.appendChild(tile(c.url, c.win ? 'win' : '', over ? (c.win ? '★ ' : '') + c.name : null)); });
+    mid.appendChild(pics);
   }
-  right.appendChild(tvScores());
-  add(el('div', { class: 'tvgrid' },
-    el('div', { class: 'tvleft' }, S.image ? el('img', { src: S.image, referrerpolicy: 'no-referrer', alt: '' }) : null), right));
+  col.appendChild(mid);
+  col.appendChild(tvScores());
+  add(col);
 }
 render();
 connect();

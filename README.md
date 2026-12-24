@@ -1,12 +1,13 @@
 # Memster
 
-Meme-Partyspiel fürs Handy: Ein Bild, jeder legt verdeckt seinen besten Spruch,
-der Richter kürt den Sieger. Multiplayer per Raumcode im Browser, keine Installation.
+Meme-Partyspiel fürs Handy: Ein Satz liegt in der Mitte, jeder hat fünf Meme-Bilder
+auf der Hand, legt verdeckt eins dazu (und darf pro Runde eins wegwerfen), der Richter
+kürt den Sieger. Spielbar mit oder ohne Fernseher als gemeinsamer Anzeige. Multiplayer per Raumcode im Browser, keine Installation.
 
 ## Dateien
 - `server.js` – Server (liefert die Seite aus, hält die Räume per WebSocket)
 - `index.html` – die komplette Spieloberfläche
-- `cards.js` – Textkarten (familientauglich / ab 18), eine Zeile = eine Karte
+- `cards.js` – Sätze (familientauglich / ab 18), eine Zeile = eine Karte
 - `package.json` – Abhängigkeit `ws`
 
 ## Auf Render hosten (wie Litster_online)

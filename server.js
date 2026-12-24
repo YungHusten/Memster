@@ -8,7 +8,7 @@ const { WebSocketServer } = require('ws');
 const DECKS = require('./cards.js');
 
 const PORT = process.env.PORT || 3000;
-const HAND = 7;
+const HAND = 5; // Meme-Bilder auf der Hand
 const MAX_IMAGES = 3000;
 const MAX_PLAYERS = 20;
 
@@ -79,9 +79,9 @@ function makeRoom() {
   const r = {
     code: newCode(), players: [], host: null, phase: 'lobby',
     set: { family: true, adult: false, goal: 7, tv: false }, tvs: new Set(),
-    images: [], imgSet: new Set(), imgQueue: [], custom: [],
+    images: [], imgSet: new Set(), imgQueue: [], imgDiscard: [], custom: [],
     cards: [], deck: [], discard: [],
-    round: 0, judge: null, image: null, subs: new Map(), table: [], winner: null, over: false,
+    round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
     idle: Date.now(),
   };
   rooms.set(r.code, r);
@@ -97,11 +97,12 @@ function view(r, p) {
     players: r.players.map((q) => ({ id: q.id, name: q.name, score: q.score, on: !!q.ws, done: r.subs.has(q.id) })),
     set: r.set, imgs: r.images.length, custom: r.custom.length,
     sizes: { family: FAMILY.length, adult: ADULT.length },
-    round: r.round, judge: r.judge, image: r.image,
-    hand: p ? p.hand.map((id) => ({ id, text: r.cards[id] })) : [],
+    round: r.round, judge: r.judge, caption: r.caption === null ? null : r.cards[r.caption],
+    tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
+    hand: p ? p.hand.map((id) => ({ id, url: r.images[id] })) : [],
     played: p ? r.subs.has(p.id) : false,
     table: open ? r.table.map((s) => {
-      const o = { text: r.cards[s.card] };
+      const o = { url: r.images[s.card] };
       if (r.phase === 'result') { const q = byId(r, s.pid); o.name = q ? q.name : '?'; o.win = s.pid === r.winner; }
       return o;
     }) : null,
@@ -123,29 +124,31 @@ function addImages(r, urls) {
     if (r.images.length >= MAX_IMAGES) break;
     if (!okUrl(u) || r.imgSet.has(u)) continue;
     r.imgSet.add(u); r.images.push(u); n++;
-    if (r.phase !== 'lobby') r.imgQueue.push(u);
+    if (r.phase !== 'lobby') r.imgQueue.push(r.images.length - 1);
   }
   if (n && r.phase !== 'lobby') shuffle(r.imgQueue);
   return n;
 }
-function draw(r) {
-  if (!r.deck.length) { r.deck = shuffle(r.discard); r.discard = []; }
-  return r.deck.pop();
+function drawImg(r) {
+  if (!r.imgQueue.length) { r.imgQueue = shuffle(r.imgDiscard); r.imgDiscard = []; }
+  return r.imgQueue.pop();
 }
 function fill(r, p) {
   while (p.hand.length < HAND) {
-    const c = draw(r);
+    const c = drawImg(r);
     if (c === undefined) break;
     p.hand.push(c);
   }
 }
-function nextImage(r) {
-  if (!r.imgQueue.length) r.imgQueue = shuffle(r.images.slice());
-  r.image = r.imgQueue.pop() || null;
+function nextCaption(r) {
+  if (r.caption !== null) r.discard.push(r.caption);
+  if (!r.deck.length) { r.deck = shuffle(r.discard); r.discard = []; }
+  const c = r.deck.pop();
+  r.caption = c === undefined ? null : c;
 }
 function startRound(r) {
-  for (const s of r.subs.values()) r.discard.push(s);
-  r.subs = new Map(); r.table = []; r.winner = null;
+  for (const s of r.subs.values()) r.imgDiscard.push(s);
+  r.subs = new Map(); r.table = []; r.winner = null; r.tossed = new Set();
   const on = online(r);
   if (on.length < 2) { toLobby(r); return; }
   // naechster Richter in Sitzreihenfolge, der online ist
@@ -156,7 +159,7 @@ function startRound(r) {
   }
   r.judge = r.players[i].id;
   for (const p of r.players) fill(r, p);
-  nextImage(r);
+  nextCaption(r);
   r.round++;
   r.phase = 'play';
 }
@@ -170,14 +173,14 @@ function reveal(r) {
   return true;
 }
 function toLobby(r) {
-  r.phase = 'lobby'; r.round = 0; r.judge = null; r.image = null;
+  r.phase = 'lobby'; r.round = 0; r.judge = null; r.caption = null; r.tossed = new Set();
   r.subs = new Map(); r.table = []; r.winner = null; r.over = false;
   for (const p of r.players) { p.score = 0; p.hand = []; }
 }
 function removePlayer(r, p) {
   r.players = r.players.filter((q) => q !== p);
-  r.discard.push(...p.hand);
-  if (r.subs.has(p.id)) { r.discard.push(r.subs.get(p.id)); r.subs.delete(p.id); }
+  r.imgDiscard.push(...p.hand);
+  if (r.subs.has(p.id)) { r.imgDiscard.push(r.subs.get(p.id)); r.subs.delete(p.id); }
   if (!r.players.length) { dropRoom(r); return; }
   if (r.host === p.id) r.host = (online(r)[0] || r.players[0]).id;
   afterLeave(r, p.id);
@@ -277,18 +280,19 @@ const H = {
   },
   clearImages(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
-    r.images = []; r.imgSet = new Set(); r.imgQueue = [];
+    r.images = []; r.imgSet = new Set(); r.imgQueue = []; r.imgDiscard = [];
     push(r);
   },
   start(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
     const n = online(r).length;
     if (n < 3) return err(ws, 'Es braucht mindestens 3 Spieler.');
-    if (!r.images.length) return err(ws, 'Erst Bilder laden.');
+    const need = n * (HAND + 2);
+    if (r.images.length < need) return err(ws, `Zu wenig Bilder: mindestens ${need} nötig. Bitte Bilder laden.`);
     r.cards = [...(r.set.family ? FAMILY : []), ...(r.set.adult ? ADULT : []), ...r.custom];
-    if (r.cards.length < n * HAND + 10) return err(ws, 'Zu wenig Textkarten. Bitte ein Kartendeck einschalten.');
-    r.deck = shuffle(r.cards.map((_, i) => i)); r.discard = [];
-    r.imgQueue = shuffle(r.images.slice());
+    if (r.cards.length < 10) return err(ws, 'Zu wenig Sätze. Bitte ein Kartendeck einschalten.');
+    r.deck = shuffle(r.cards.map((_, i) => i)); r.discard = []; r.caption = null;
+    r.imgQueue = shuffle(r.images.map((_, i) => i)); r.imgDiscard = [];
     for (const q of r.players) { q.score = 0; q.hand = []; }
     r.round = 0; r.over = false; r.subs = new Map();
     r.judge = r.players[crypto.randomInt(r.players.length)].id;
@@ -304,15 +308,26 @@ const H = {
     if (!waiting(r).length) reveal(r);
     push(r);
   },
-  reveal(ws, m, r, p) {
-    if (r.phase !== 'play' || (p.id !== r.judge && p.id !== r.host)) return;
-    if (!reveal(r)) return err(ws, 'Es liegt noch keine Karte.');
+  // ein Bild pro Runde wegwerfen und sofort ein neues ziehen
+  toss(ws, m, r, p) {
+    if (r.phase !== 'play' || r.tossed.has(p.id)) return;
+    const i = p.hand.indexOf(m.card);
+    if (i < 0) return;
+    r.imgDiscard.push(p.hand.splice(i, 1)[0]);
+    r.tossed.add(p.id);
+    const c = drawImg(r);
+    if (c !== undefined) p.hand.push(c);
     push(r);
   },
-  skipImage(ws, m, r, p) {
+  reveal(ws, m, r, p) {
     if (r.phase !== 'play' || (p.id !== r.judge && p.id !== r.host)) return;
-    if (r.subs.size) return err(ws, 'Es wurden schon Karten gelegt.');
-    nextImage(r);
+    if (!reveal(r)) return err(ws, 'Es liegt noch kein Bild.');
+    push(r);
+  },
+  skipCard(ws, m, r, p) {
+    if (r.phase !== 'play' || (p.id !== r.judge && p.id !== r.host)) return;
+    if (r.subs.size) return err(ws, 'Es wurden schon Bilder gelegt.');
+    nextCaption(r);
     push(r);
   },
   pick(ws, m, r, p) {
