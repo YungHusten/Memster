@@ -49,23 +49,43 @@ async function fetchImgflip() {
   const j = await getJson('https://api.imgflip.com/get_memes');
   return j.data.memes.map((m) => m.url);
 }
-// Reddit: jede Anfrage nimmt zufaellige Listen (top/hot/new ...) und merkt sich pro Raum,
-// wie weit sie schon gelesen wurden. So kommt bei jedem Nachladen etwas Neues.
-const LISTS = [['top', 'day'], ['top', 'week'], ['top', 'month'], ['top', 'year'], ['top', 'all'], ['hot', ''], ['new', ''],
-  ['rising', ''], ['controversial', 'month'], ['controversial', 'year']];
+async function fetchMemegen() {
+  const j = await getJson('https://api.memegen.link/templates');
+  return j.map((t) => t.blank).filter(Boolean);
+}
+// Reddit: jede Anfrage nimmt zufaellig gemischte Listen und merkt sich pro Raum, wie weit sie
+// schon gelesen wurden. So kommt bei jedem Nachladen etwas Neues.
+const BIG = ['top|t=all', 'top|t=year', 'top|t=month', 'new|', 'hot|', 'controversial|t=all', 'controversial|t=year'];
+const SMALL = ['top|t=week', 'top|t=day', 'rising|'];
+// In Vorlagen-Subreddits gezielt nur Beitraege mit der Markierung "Template" suchen
+const SEARCH = ['new', 'top', 'relevance', 'comments'].map((x) => 'search|q=flair%3ATemplate&restrict_sr=1&t=all&sort=' + x);
+function redditLists(sub) {
+  return [...(/template/i.test(sub) ? shuffle(SEARCH.slice()) : []), ...shuffle(BIG.slice()), ...shuffle(SMALL.slice())];
+}
+// Bilder eines Beitrags: direktes Bild oder alle Bilder einer Galerie
+function picsOf(d) {
+  const out = [];
+  if (!d || d.over_18 || d.stickied) return out;
+  // Beitraege, die nur nach einer Vorlage fragen, sind selbst fertige Memes: auslassen
+  if (/request|anfrage/i.test((d.link_flair_text || '') + ' ' + (d.title || ''))) return out;
+  if (/\.(jpe?g|png|webp)$/i.test(d.url || '')) out.push(d.url);
+  else if (d.is_gallery && d.media_metadata) {
+    for (const k of Object.keys(d.media_metadata)) {
+      const m = d.media_metadata[k];
+      const x = m && m.status === 'valid' && m.e === 'Image' && /^image\/(jpe?g|png|webp)$/.exec(m.m || '');
+      if (x && /^[A-Za-z0-9]+$/.test(k)) out.push('https://i.redd.it/' + k + '.' + x[1]);
+    }
+  }
+  return out;
+}
 async function fetchReddit(r, sub, want) {
   const out = [];
   try {
-    for (const i of shuffle(LISTS.map((_, k) => k))) {
-      const key = sub + '|' + i;
-      for (let n = 0; n < 3 && r.cursors[key] !== null && out.length < want; n++) {
-        const j = await getJson(`https://www.reddit.com/r/${sub}/${LISTS[i][0]}.json?limit=100&raw_json=1&t=${LISTS[i][1]}&after=${r.cursors[key] || ''}`);
-        for (const c of j.data.children) {
-          const d = c.data;
-          // Beitraege, die nur nach einer Vorlage fragen, sind selbst fertige Memes: auslassen
-          if (/request|anfrage/i.test((d.link_flair_text || '') + ' ' + (d.title || ''))) continue;
-          if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '') && !r.imgSet.has(d.url)) out.push(d.url);
-        }
+    for (const l of redditLists(sub)) {
+      const key = sub + '|' + l, [p, q] = l.split('|');
+      for (let n = 0; n < 10 && r.cursors[key] !== null && out.length < want; n++) {
+        const j = await getJson(`https://www.reddit.com/r/${sub}/${p}.json?limit=100&raw_json=1&${q}&after=${r.cursors[key] || ''}`);
+        for (const c of j.data.children) for (const u of picsOf(c.data)) if (!r.imgSet.has(u)) out.push(u);
         r.cursors[key] = j.data.after || null;
       }
       if (out.length >= want) break;
@@ -75,11 +95,11 @@ async function fetchReddit(r, sub, want) {
     for (const s of sub.split('+').slice(0, 5)) {
       try {
         const j = await getJson(`https://meme-api.com/gimme/${s}/50`);
-        for (const m of j.memes || []) if (!m.nsfw && /\.(jpe?g|png|webp)$/i.test(m.url)) out.push(m.url);
+        for (const m of j.memes || []) if (!m.nsfw && /\.(jpe?g|png|webp)$/i.test(m.url) && !/request/i.test(m.title || '')) out.push(m.url);
       } catch (e) { /* naechste */ }
     }
   }
-  return shuffle(out).slice(0, want);
+  return shuffle([...new Set(out)]).slice(0, want);
 }
 
 /* ---------- Raum ---------- */
@@ -312,6 +332,7 @@ const H = {
     try {
       let urls, name = 'Imgflip';
       if (m.source === 'imgflip') urls = await fetchImgflip();
+      else if (m.source === 'memegen') { urls = await fetchMemegen(); name = 'Memegen'; }
       else {
         const sub = String(m.sub || '');
         if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return err(ws, 'Ungültiger Subreddit-Name.');
