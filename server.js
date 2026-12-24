@@ -9,7 +9,7 @@ const DECKS = require('./cards.js');
 
 const PORT = process.env.PORT || 3000;
 const HAND = 5; // Meme-Bilder auf der Hand
-const MAX_IMAGES = 3000;
+const MAX_IMAGES = 20000;
 const MAX_PLAYERS = 20;
 
 const parse = (s) => s.split('\n').map((x) => x.trim()).filter(Boolean);
@@ -49,18 +49,24 @@ async function fetchImgflip() {
   const j = await getJson('https://api.imgflip.com/get_memes');
   return j.data.memes.map((m) => m.url);
 }
-async function fetchReddit(sub, want) {
+// Reddit: jede Anfrage nimmt zufaellige Listen (top/hot/new ...) und merkt sich pro Raum,
+// wie weit sie schon gelesen wurden. So kommt bei jedem Nachladen etwas Neues.
+const LISTS = [['top', 'day'], ['top', 'week'], ['top', 'month'], ['top', 'year'], ['top', 'all'], ['hot', ''], ['new', ''],
+  ['rising', ''], ['controversial', 'month'], ['controversial', 'year']];
+async function fetchReddit(r, sub, want) {
   const out = [];
   try {
-    let after = '';
-    for (let page = 0; page < 8 && out.length < want; page++) {
-      const j = await getJson(`https://www.reddit.com/r/${sub}/top.json?t=month&limit=100&raw_json=1&after=${after}`);
-      for (const c of j.data.children) {
-        const d = c.data;
-        if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '')) out.push(d.url);
+    for (const i of shuffle(LISTS.map((_, k) => k))) {
+      const key = sub + '|' + i;
+      for (let n = 0; n < 3 && r.cursors[key] !== null && out.length < want; n++) {
+        const j = await getJson(`https://www.reddit.com/r/${sub}/${LISTS[i][0]}.json?limit=100&raw_json=1&t=${LISTS[i][1]}&after=${r.cursors[key] || ''}`);
+        for (const c of j.data.children) {
+          const d = c.data;
+          if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '') && !r.imgSet.has(d.url)) out.push(d.url);
+        }
+        r.cursors[key] = j.data.after || null;
       }
-      after = j.data.after;
-      if (!after) break;
+      if (out.length >= want) break;
     }
   } catch (e) { /* weiter mit Ersatzquelle */ }
   if (!out.length) {
@@ -71,7 +77,7 @@ async function fetchReddit(sub, want) {
       } catch (e) { /* naechste */ }
     }
   }
-  return out.slice(0, want);
+  return shuffle(out).slice(0, want);
 }
 
 /* ---------- Raum ---------- */
@@ -79,7 +85,8 @@ function makeRoom() {
   const r = {
     code: newCode(), players: [], host: null, phase: 'lobby',
     set: { family: true, adult: false, goal: 7, tv: false }, tvs: new Set(),
-    images: [], imgSet: new Set(), imgQueue: [], imgDiscard: [], custom: [],
+    images: [], src: [], gone: new Set(), packs: new Map(), cursors: {},
+    imgSet: new Set(), imgQueue: [], imgDiscard: [], custom: [],
     cards: [], deck: [], discard: [],
     round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
     idle: Date.now(),
@@ -95,7 +102,7 @@ function view(r, p) {
   return {
     t: 'state', code: r.code, phase: r.phase, you: p ? p.id : null, host: r.host, tvs: r.tvs.size,
     players: r.players.map((q) => ({ id: q.id, name: q.name, score: q.score, on: !!q.ws, done: r.subs.has(q.id) })),
-    set: r.set, imgs: r.images.length, custom: r.custom.length,
+    set: r.set, imgs: live(r), packs: [...r.packs], custom: r.custom.length,
     sizes: { family: FAMILY.length, adult: ADULT.length },
     round: r.round, judge: r.judge, caption: r.caption === null ? null : r.cards[r.caption],
     tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
@@ -118,20 +125,54 @@ function dropRoom(r) {
   for (const t of r.tvs) { send(t, { t: 'gone' }); t.tvRoom = null; }
   rooms.delete(r.code);
 }
-function addImages(r, urls) {
+const live = (r) => r.images.length - r.gone.size;
+function addImages(r, urls, source) {
+  const name = String(source || '').replace(/[^\w+/ .\-äöüÄÖÜß]/g, '').trim().slice(0, 40) || 'Sonstige';
   let n = 0;
   for (const u of urls) {
-    if (r.images.length >= MAX_IMAGES) break;
+    if (live(r) >= MAX_IMAGES) break;
     if (!okUrl(u) || r.imgSet.has(u)) continue;
-    r.imgSet.add(u); r.images.push(u); n++;
+    r.imgSet.add(u); r.images.push(u); r.src.push(name); n++;
     if (r.phase !== 'lobby') r.imgQueue.push(r.images.length - 1);
   }
+  if (n) r.packs.set(name, (r.packs.get(name) || 0) + n);
   if (n && r.phase !== 'lobby') shuffle(r.imgQueue);
   return n;
 }
+// Bilder entfernen: die Nummer bleibt vergeben, das Bild wird nur nie mehr gezogen
+function dropImages(r, ids) {
+  let n = 0;
+  for (const id of ids) {
+    if (r.gone.has(id) || r.images[id] === undefined) continue;
+    r.gone.add(id); r.imgSet.delete(r.images[id]); n++;
+    const c = r.packs.get(r.src[id]) - 1;
+    if (c > 0) r.packs.set(r.src[id], c); else r.packs.delete(r.src[id]);
+  }
+  if (n && r.phase !== 'lobby') {
+    for (const p of r.players) {
+      const keep = p.hand.filter((id) => !r.gone.has(id));
+      let lost = p.hand.length - keep.length;
+      p.hand = keep;
+      while (lost-- > 0) { const c = drawImg(r); if (c === undefined) break; p.hand.push(c); }
+    }
+  }
+  return n;
+}
+function canDrop(ws, r, count) {
+  if (r.phase === 'lobby') return true;
+  if (live(r) - count >= online(r).length * (HAND + 2)) return true;
+  err(ws, 'Im laufenden Spiel müssen genug Bilder übrig bleiben. Erst neue laden.');
+  return false;
+}
 function drawImg(r) {
-  if (!r.imgQueue.length) { r.imgQueue = shuffle(r.imgDiscard); r.imgDiscard = []; }
-  return r.imgQueue.pop();
+  for (;;) {
+    if (!r.imgQueue.length) {
+      if (!r.imgDiscard.length) return undefined;
+      r.imgQueue = shuffle(r.imgDiscard); r.imgDiscard = [];
+    }
+    const c = r.imgQueue.pop();
+    if (!r.gone.has(c)) return c;
+  }
 }
 function fill(r, p) {
   while (p.hand.length < HAND) {
@@ -257,30 +298,57 @@ const H = {
   },
   addImages(ws, m, r, p) {
     if (p.id !== r.host || !Array.isArray(m.urls)) return;
-    const n = addImages(r, m.urls.slice(0, MAX_IMAGES));
+    const n = addImages(r, m.urls.slice(0, 2000), m.source);
     send(ws, { t: 'info', msg: n ? `${n} neue Bilder geladen.` : 'Keine neuen Bilder dabei.' });
     push(r);
   },
   async fetchImages(ws, m, r, p) {
     if (p.id !== r.host) return;
     try {
-      let urls;
+      let urls, name = 'Imgflip';
       if (m.source === 'imgflip') urls = await fetchImgflip();
       else {
         const sub = String(m.sub || '');
         if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return err(ws, 'Ungültiger Subreddit-Name.');
-        urls = await fetchReddit(sub, Math.min(parseInt(m.want, 10) || 100, 800));
+        urls = await fetchReddit(r, sub, Math.min(parseInt(m.want, 10) || 100, 800));
+        name = 'r/' + sub;
       }
-      const n = addImages(r, urls);
+      if (!rooms.has(r.code)) return;
+      const n = addImages(r, urls, name);
       send(ws, { t: 'info', msg: n ? `${n} neue Bilder geladen.` : 'Keine neuen Bilder gefunden.' });
       push(r);
     } catch (e) {
       err(ws, 'Bilder konnten nicht geladen werden. Später noch mal versuchen.');
     }
   },
+  // Bilder verwalten (nur Gastgeber)
+  listImages(ws, m, r, p) {
+    if (p.id !== r.host) return;
+    const pack = String(m.pack || ''), items = [];
+    let i = Number.isInteger(m.after) ? m.after + 1 : 0, more = false;
+    for (; i < r.images.length; i++) {
+      if (r.src[i] !== pack || r.gone.has(i)) continue;
+      if (items.length >= 40) { more = true; break; }
+      items.push({ id: i, url: r.images[i] });
+    }
+    send(ws, { t: 'images', pack, first: !Number.isInteger(m.after), items, more });
+  },
+  delImage(ws, m, r, p) {
+    if (p.id !== r.host || !Number.isInteger(m.id) || !canDrop(ws, r, 1)) return;
+    if (dropImages(r, [m.id])) push(r);
+  },
+  delPack(ws, m, r, p) {
+    if (p.id !== r.host) return;
+    const ids = [];
+    for (let i = 0; i < r.images.length; i++) if (r.src[i] === m.pack && !r.gone.has(i)) ids.push(i);
+    if (!ids.length || !canDrop(ws, r, ids.length)) return;
+    dropImages(r, ids);
+    push(r);
+  },
   clearImages(ws, m, r, p) {
     if (p.id !== r.host || r.phase !== 'lobby') return;
-    r.images = []; r.imgSet = new Set(); r.imgQueue = []; r.imgDiscard = [];
+    r.images = []; r.src = []; r.gone = new Set(); r.packs = new Map(); r.cursors = {};
+    r.imgSet = new Set(); r.imgQueue = []; r.imgDiscard = [];
     push(r);
   },
   start(ws, m, r, p) {
@@ -288,11 +356,11 @@ const H = {
     const n = online(r).length;
     if (n < 3) return err(ws, 'Es braucht mindestens 3 Spieler.');
     const need = n * (HAND + 2);
-    if (r.images.length < need) return err(ws, `Zu wenig Bilder: mindestens ${need} nötig. Bitte Bilder laden.`);
+    if (live(r) < need) return err(ws, `Zu wenig Bilder: mindestens ${need} nötig. Bitte Bilder laden.`);
     r.cards = [...(r.set.family ? FAMILY : []), ...(r.set.adult ? ADULT : []), ...r.custom];
     if (r.cards.length < 10) return err(ws, 'Zu wenig Sätze. Bitte ein Kartendeck einschalten.');
     r.deck = shuffle(r.cards.map((_, i) => i)); r.discard = []; r.caption = null;
-    r.imgQueue = shuffle(r.images.map((_, i) => i)); r.imgDiscard = [];
+    r.imgQueue = shuffle(r.images.map((_, i) => i).filter((i) => !r.gone.has(i))); r.imgDiscard = [];
     for (const q of r.players) { q.score = 0; q.hand = []; }
     r.round = 0; r.over = false; r.subs = new Map();
     r.judge = r.players[crypto.randomInt(r.players.length)].id;

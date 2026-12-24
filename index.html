@@ -49,6 +49,10 @@ button:disabled{opacity:.4}
 .tile.sel{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,210,63,.35)}
 .tile.win{border-color:var(--acc2)}
 .tile span{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);font-size:13px;font-weight:600;padding:4px 8px;text-align:center}
+.star,.del{position:absolute;top:4px;width:36px;height:36px;min-height:36px;padding:0;margin:0;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;font-size:18px;line-height:36px}
+.star{right:4px}.star.on{color:var(--acc)}.del{left:4px;color:var(--bad)}
+.bigwrap{position:relative}.bigwrap .star{top:16px;right:8px;width:44px;height:44px;line-height:44px;font-size:22px}
+body.tv .star{display:none}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .bar>div{max-width:536px;margin:0 auto}
 .status{background:var(--panel);border-left:4px solid var(--acc);border-radius:8px;padding:10px 12px;margin:8px 0}
@@ -90,7 +94,21 @@ body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
 'use strict';
 var LS = 'memster-seat', LSTV = 'memster-tv';
 var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
-var menu = false;
+var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
+var subVal = 'memes+ich_iel', wantVal = 100, seenUrls = {}, cursors = {};
+var favs = [];
+try { favs = JSON.parse(localStorage.getItem('memster-fav') || '[]'); } catch (e) {}
+function isFav(u) { return favs.indexOf(u) >= 0; }
+function toggleFav(u) {
+  var i = favs.indexOf(u);
+  if (i >= 0) favs.splice(i, 1); else { favs.unshift(u); if (favs.length > 500) favs.pop(); toast('Im Album „Favoriten“ gespeichert'); }
+  store('memster-fav', JSON.stringify(favs));
+  render();
+}
+function star(u) {
+  return el('button', { class: 'star' + (isFav(u) ? ' on' : ''), text: isFav(u) ? '★' : '☆', 'aria-label': 'Favorit',
+    onclick: function (e) { e.stopPropagation(); toggleFav(u); } });
+}
 var seat = null, tvCode = null;
 try { seat = JSON.parse(localStorage.getItem(LS) || 'null'); tvCode = localStorage.getItem(LSTV) || null; } catch (e) {}
 var qs = {};
@@ -134,9 +152,10 @@ function connect() {
   };
   ws.onmessage = function (ev) {
     var m = JSON.parse(ev.data);
-    if (m.t === 'state') { var ph = S && S.phase + S.round; S = m; if (ph !== m.phase + m.round) { sel = null; pick = null; } render(); }
+    if (m.t === 'state') { var ph = S && S.phase + S.round; S = m; if (ph !== m.phase + m.round) { sel = null; pick = null; if (!page) zoom = null; } render(); }
     else if (m.t === 'joined') { seat = { code: m.code, pid: m.pid, key: m.key }; store(LS, JSON.stringify(seat)); }
-    else if (m.t === 'gone') { seat = null; tvCode = null; S = null; menu = false; store(LS, null); store(LSTV, null); render(); }
+    else if (m.t === 'images') { if (m.first || !gal || gal.pack !== m.pack) gal = { pack: m.pack, items: [] }; gal.items = gal.items.concat(m.items); gal.more = m.more; render(); }
+    else if (m.t === 'gone') { seat = null; tvCode = null; S = null; menu = false; if (page === 'manage') page = null; gal = null; store(LS, null); store(LSTV, null); render(); }
     else if (m.t === 'error') { busy = false; toast(m.msg, true); render(); }
     else if (m.t === 'info') { busy = false; toast(m.msg); render(); }
   };
@@ -151,27 +170,39 @@ function getJson(url) {
 function loadImgflip() {
   busy = true; render();
   getJson('https://api.imgflip.com/get_memes')
-    .then(function (j) { send({ t: 'addImages', urls: j.data.memes.map(function (m) { return m.url; }) }); })
+    .then(function (j) { send({ t: 'addImages', source: 'Imgflip', urls: j.data.memes.map(function (m) { return m.url; }) }); })
     .catch(function () { send({ t: 'fetchImages', source: 'imgflip' }); });
 }
+// Reddit: zufaellige Listen (top/hot/new ...), pro Liste wird gemerkt, wie weit schon gelesen ist.
+// Jeder Klick holt deshalb neue, zufaellig gemischte Bilder.
+var LISTS = [['top', 'day'], ['top', 'week'], ['top', 'month'], ['top', 'year'], ['top', 'all'], ['hot', ''], ['new', ''],
+  ['rising', ''], ['controversial', 'month'], ['controversial', 'year']];
+function mix(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 function loadReddit(sub, want) {
   sub = sub.replace(/\s+/g, '').replace(/^\/?r\//i, '').replace(/,/g, '+');
   if (!/^[A-Za-z0-9_+]{2,120}$/.test(sub)) return toast('Subreddit-Namen prüfen (z. B. memes+ich_iel)', true);
   busy = true; render();
-  var out = [], after = '', page = 0;
-  function step() {
-    return getJson('https://www.reddit.com/r/' + sub + '/top.json?t=month&limit=100&raw_json=1&after=' + after).then(function (j) {
+  var out = [], failed = false, order = mix(LISTS.map(function (_, i) { return i; }));
+  function pageOf(i, n) {
+    var key = sub + '|' + i;
+    if (cursors[key] === null || out.length >= want || n >= 3) return Promise.resolve();
+    return getJson('https://www.reddit.com/r/' + sub + '/' + LISTS[i][0] + '.json?limit=100&raw_json=1&t=' + LISTS[i][1] + '&after=' + (cursors[key] || '')).then(function (j) {
       j.data.children.forEach(function (c) {
         var d = c.data;
-        if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '')) out.push(d.url);
+        if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '') && !seenUrls[d.url]) { seenUrls[d.url] = 1; out.push(d.url); }
       });
-      after = j.data.after; page++;
-      if (after && out.length < want && page < 8) return step();
+      cursors[key] = j.data.after || null;
+      return pageOf(i, n + 1);
     });
   }
-  step().catch(function () {}).then(function () {
-    if (out.length) send({ t: 'addImages', urls: out.slice(0, want) });
-    else send({ t: 'fetchImages', source: 'reddit', sub: sub, want: want });
+  function list(k) {
+    if (k >= order.length || out.length >= want) return Promise.resolve();
+    return pageOf(order[k], 0).then(function () { return list(k + 1); });
+  }
+  list(0).catch(function () { failed = true; }).then(function () {
+    if (out.length) send({ t: 'addImages', source: 'r/' + sub, urls: mix(out).slice(0, want) });
+    else if (failed) send({ t: 'fetchImages', source: 'reddit', sub: sub, want: want });
+    else { busy = false; toast('Hier gibt es gerade nichts Neues mehr – anderen Subreddit probieren.', true); render(); }
   });
 }
 
@@ -182,8 +213,9 @@ function render() {
   ['.bar', '.sheet', '.tvx'].forEach(function (q) { var n = document.querySelector(q); if (n) n.parentNode.removeChild(n); });
   var isTv = !!(S && S.you === null);
   document.body.className = isTv ? 'tv' : '';
-  if (!S) home(); else if (isTv) tv(); else if (S.phase === 'lobby') lobby(); else game();
-  if (S && !isTv && menu) sheet();
+  if (page === 'album' && !isTv) album(); else if (page === 'manage' && S && !isTv && S.host === S.you) manage();
+  else if (!S) home(); else if (isTv) tv(); else if (S.phase === 'lobby') lobby(); else game();
+  if (S && !isTv && menu && !page) sheet();
   window.scrollTo(0, y);
 }
 function setBar() {
@@ -199,12 +231,72 @@ function me() {
   for (var i = 0; i < S.players.length; i++) if (S.players[i].id === S.you) return S.players[i];
   return { score: 0 };
 }
-function tile(url, cls, label, onclick) {
+function tile(url, cls, label, onclick, delId) {
   return el('div', { class: 'tile' + (cls ? ' ' + cls : ''), onclick: onclick || null },
-    el('img', { src: url, referrerpolicy: 'no-referrer', alt: 'Meme', loading: 'lazy' }), label ? el('span', { text: label }) : null);
+    el('img', { src: url, referrerpolicy: 'no-referrer', alt: 'Meme', loading: 'lazy' }), label ? el('span', { text: label }) : null,
+    delId == null ? star(url) : el('button', { class: 'del', text: '✕', 'aria-label': 'Bild entfernen', onclick: function (e) {
+      e.stopPropagation(); send({ t: 'delImage', id: delId });
+      if (gal) gal.items = gal.items.filter(function (x) { return x.id !== delId; });
+      render();
+    } }));
 }
 function big(url) {
-  return el('img', { class: 'meme', src: url, referrerpolicy: 'no-referrer', alt: 'Ausgewähltes Meme' });
+  return el('div', { class: 'bigwrap' }, el('img', { class: 'meme', src: url, referrerpolicy: 'no-referrer', alt: 'Ausgewähltes Meme' }), star(url));
+}
+function favButton() {
+  return el('button', { class: 'sec', text: '★ Meine Favoriten (' + favs.length + ')', onclick: function () { menu = false; zoom = null; page = 'album'; render(); } });
+}
+// Bilder laden und verwalten: in der Lobby und (fuer den Gastgeber) im Menue waehrend des Spiels
+function imagePanel() {
+  var sub = el('input', { value: subVal, autocomplete: 'off', autocapitalize: 'none', oninput: function () { subVal = this.value; } });
+  var want = el('select', { onchange: function () { wantVal = +this.value; } });
+  [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, selected: n === wantVal, text: n + ' Bilder' })); });
+  return el('div', { class: 'panel' },
+    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden', disabled: busy, onclick: loadImgflip }),
+    el('p', { class: 'dim small', text: 'Reddit: Subreddits mit + verbinden. Jeder Klick holt neue, zufällig gemischte Bilder – so oft du willst. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
+    el('div', { class: 'row' }, sub, want),
+    el('button', { class: 'sec', text: busy ? 'Lade …' : 'Zufällige Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(subVal, wantVal); } }),
+    favs.length ? el('button', { class: 'sec', text: 'Meine ' + favs.length + ' Favoriten dazuladen', onclick: function () { send({ t: 'addImages', source: 'Favoriten', urls: favs }); } }) : null,
+    S.imgs ? el('button', { class: 'sec', text: 'Bilder verwalten (' + S.imgs + ')', onclick: function () { menu = false; gal = null; page = 'manage'; render(); } }) : null);
+}
+/* ---------- Favoriten-Album (liegt auf diesem Handy) ---------- */
+function album() {
+  function back() { page = null; zoom = null; render(); }
+  add(el('div', { class: 'top' }, el('div', { class: 'info' }, el('b', { text: '★ Meine Favoriten (' + favs.length + ')' })),
+    el('button', { class: 'sec mini', text: 'Zurück', onclick: back })));
+  if (!favs.length) add(el('div', { class: 'status', text: 'Noch leer. Tippe beim Spielen auf den Stern an einem Meme, dann landet es hier.' }));
+  if (zoom && isFav(zoom)) add(big(zoom), el('a', { class: 'dim small', href: zoom, target: '_blank', rel: 'noopener noreferrer', text: 'Bild im Browser öffnen (zum Speichern oder Teilen)' }));
+  var g = el('div', { class: 'grid' });
+  favs.forEach(function (u) { g.appendChild(tile(u, zoom === u ? 'sel' : '', null, function () { zoom = u; render(); window.scrollTo(0, 0); })); });
+  add(g);
+  if (favs.length) add(el('p', { class: 'dim small', text: 'Das Album ist auf diesem Gerät gespeichert. Der Stern entfernt ein Bild wieder.' }),
+    el('button', { class: 'sec', text: 'Album leeren', onclick: function () { if (confirm('Alle Favoriten löschen?')) { favs = []; store('memster-fav', '[]'); render(); } } }));
+  setBar(el('button', { text: 'Zurück', onclick: back }));
+}
+/* ---------- Bilder verwalten (Gastgeber) ---------- */
+function manage() {
+  function back() { page = null; gal = null; render(); }
+  add(el('div', { class: 'top' }, el('div', { class: 'info' }, el('b', { text: 'Bilder verwalten (' + S.imgs + ')' })),
+    el('button', { class: 'sec mini', text: 'Zurück', onclick: back })));
+  var list = el('div', { class: 'panel' });
+  if (!S.packs.length) list.appendChild(el('p', { class: 'dim', text: 'Keine Bilder geladen.' }));
+  S.packs.forEach(function (pk) {
+    list.appendChild(el('div', { class: 'pl' },
+      el('span', {}, pk[0] + ' ', el('b', { text: String(pk[1]) })),
+      el('span', {},
+        el('button', { class: 'sec mini', text: 'Ansehen', onclick: function () { gal = { pack: pk[0], items: [] }; send({ t: 'listImages', pack: pk[0] }); } }), ' ',
+        el('button', { class: 'sec mini', text: 'Entfernen', onclick: function () { if (confirm('Alle ' + pk[1] + ' Bilder aus „' + pk[0] + '“ entfernen?')) { if (gal && gal.pack === pk[0]) gal = null; send({ t: 'delPack', pack: pk[0] }); } } }))));
+  });
+  add(el('h2', { text: 'Quellen' }), list);
+  if (gal) {
+    add(el('h2', { text: gal.pack + ' – ✕ entfernt ein einzelnes Bild' }));
+    var g = el('div', { class: 'grid' });
+    gal.items.forEach(function (x) { g.appendChild(tile(x.url, '', null, null, x.id)); });
+    add(g);
+    if (gal.more) add(el('button', { class: 'sec', text: 'Mehr anzeigen', onclick: function () { send({ t: 'listImages', pack: gal.pack, after: gal.items.length ? gal.items[gal.items.length - 1].id : -1 }); } }));
+  }
+  if (S.phase === 'lobby' && S.imgs) add(el('button', { class: 'sec', text: 'Alle Bilder entfernen', onclick: function () { if (confirm('Wirklich alle Bilder entfernen?')) { gal = null; send({ t: 'clearImages' }); } } }));
+  setBar(el('button', { text: 'Zurück', onclick: back }));
 }
 function share() {
   var link = location.origin + '/?raum=' + S.code;
@@ -238,7 +330,8 @@ function home() {
       } })),
     el('div', { class: 'panel' },
       el('h2', { text: 'Gastgeber', style: 'margin-top:0' }),
-      el('button', { class: 'sec', text: 'Neuen Raum erstellen', onclick: function () { go({ t: 'create' }); } }))
+      el('button', { class: 'sec', text: 'Neuen Raum erstellen', onclick: function () { go({ t: 'create' }); } })),
+    favButton()
   );
 }
 
@@ -270,6 +363,7 @@ function lobby() {
   if (!host) {
     add(el('div', { class: 'status', text: 'Der Gastgeber stellt das Spiel ein. Gleich geht es los.' }),
       el('p', { class: 'dim small', text: (S.set.tv ? 'Mit Fernseher' : 'Ohne Fernseher') + ' · ' + S.imgs + ' Bilder · Ziel: ' + S.set.goal + ' Punkte' }));
+    add(favButton());
     setBar(el('button', { class: 'sec', text: 'Raum verlassen', onclick: function () { send({ t: 'leave' }); } }));
     return;
   }
@@ -289,15 +383,7 @@ function lobby() {
       send({ t: 'customCards', cards: custom.value.split('\n') }); toast('Gespeichert');
     } })));
 
-  var sub = el('input', { value: 'memes+ich_iel', autocomplete: 'off', autocapitalize: 'none' });
-  var want = el('select');
-  [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, text: 'bis ' + n + ' Bilder' })); });
-  add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), el('div', { class: 'panel' },
-    el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden', disabled: busy, onclick: loadImgflip }),
-    el('p', { class: 'dim small', text: 'Reddit: Subreddits mit + verbinden. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
-    el('div', { class: 'row' }, sub, want),
-    el('button', { class: 'sec', text: busy ? 'Lade …' : 'Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(sub.value, +want.value); } }),
-    S.imgs ? el('button', { class: 'sec', text: 'Alle Bilder entfernen', onclick: function () { send({ t: 'clearImages' }); } }) : null));
+  add(el('h2', { text: 'Bilder (' + S.imgs + ' geladen)' }), imagePanel(), favButton());
   var n = S.players.filter(function (p) { return p.on; }).length;
   var need = Math.max(n, 3) * (S.hand_size + 2);
   setBar(el('button', { text: n < 3 ? 'Noch ' + (3 - n) + ' Spieler nötig' : (S.imgs >= need ? 'Spiel starten' : 'Erst Bilder laden (mind. ' + need + ')'), disabled: n < 3 || S.imgs < need,
@@ -307,7 +393,7 @@ function lobby() {
 /* ---------- Menue (Handy, im Spiel): alles, was man nicht staendig braucht ---------- */
 function sheet() {
   var host = S.host === S.you;
-  function close() { menu = false; render(); }
+  function close() { menu = false; menuImgs = false; render(); }
   var box = el('div', { onclick: function (e) { e.stopPropagation(); } });
   var list = el('div', { class: 'panel' });
   S.players.slice().sort(function (a, b) { return b.score - a.score; }).forEach(function (p) {
@@ -319,7 +405,11 @@ function sheet() {
   box.appendChild(list);
   box.appendChild(el('h2', { text: 'Raum ' + S.code }));
   box.appendChild(el('button', { class: 'sec', text: 'Einladungslink teilen', onclick: share }));
+  box.appendChild(favButton());
   if (host) {
+    box.appendChild(el('h2', { text: 'Bilder (' + S.imgs + ')' }));
+    if (menuImgs) box.appendChild(imagePanel());
+    else box.appendChild(el('button', { class: 'sec', text: 'Bilder nachladen oder verwalten', onclick: function () { menuImgs = true; render(); } }));
     box.appendChild(el('h2', { text: 'Gastgeber' }));
     box.appendChild(modeSwitch());
     if (S.phase !== 'result') box.appendChild(el('button', { class: 'sec', text: 'Runde überspringen', onclick: function () { menu = false; send({ t: 'next' }); } }));
@@ -369,9 +459,10 @@ function game() {
     if (judge || !tvMode) {
       add(el('div', { class: 'status', text: judge ? 'Wähle das beste Meme.' : nameOf(S.judge) + ' entscheidet …' }));
       if (judge && pick !== null && S.table[pick]) add(big(S.table[pick].url));
+      else if (!judge && zoom && S.table.some(function (c) { return c.url === zoom; })) add(big(zoom));
       var g2 = el('div', { class: 'grid' });
       S.table.forEach(function (c, i) {
-        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : '', null, judge ? function () { pick = i; render(); } : null));
+        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : '', null, function () { if (judge) pick = i; else zoom = c.url; render(); }));
       });
       add(g2);
     } else add(el('div', { class: 'status big', text: nameOf(S.judge) + ' entscheidet – schau auf den Fernseher.' }));
