@@ -48,6 +48,9 @@ button:disabled{opacity:.4}
 .tile img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain}
 .tile.sel{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,210,63,.35)}
 .tile.win{border-color:var(--acc2)}
+.tile.hid{background:var(--panel);border:3px dashed var(--line)}
+.tile.hid b{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-size:44px;color:var(--dim)}
+.tile.new{border-color:var(--acc)}
 .tile span{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);font-size:13px;font-weight:600;padding:4px 8px;text-align:center}
 .star,.del{position:absolute;top:4px;width:36px;height:36px;min-height:36px;padding:0;margin:0;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;font-size:18px;line-height:36px}
 .star{right:4px}.star.on{color:var(--acc)}.del{left:4px;color:var(--bad)}
@@ -79,6 +82,7 @@ body.tv .prompt{font-size:5vh;padding:2.5vh 2vw;border-radius:2.5vh;margin:1vh 0
 .tvpics .tile{border-width:.7vh;border-radius:2vh;min-height:0}
 .tvpics .tile:before{display:none}
 .tvpics .tile span{font-size:2.6vh;padding:.6vh 1vw}
+.tvpics .tile.hid b{font-size:14vh}
 .tvhead{font-size:3.2vh;font-weight:700;margin-bottom:1vh}
 .tvhead span{color:var(--acc)}
 body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
@@ -312,6 +316,7 @@ function tile(url, cls, label, onclick, delId) {
       render();
     } }));
 }
+function hiddenTile() { return el('div', { class: 'tile hid' }, el('b', { text: '?' })); }
 function big(url) {
   return el('div', { class: 'bigwrap' }, el('img', { class: 'meme', src: url, referrerpolicy: 'no-referrer', alt: 'Ausgewähltes Meme' }), star(url));
 }
@@ -539,17 +544,30 @@ function game() {
         S.tossed ? null : el('button', { class: 'sec', text: 'Wegwerfen (1× pro Runde, Ersatz nächste Runde)', disabled: sel === null, onclick: function () { send({ t: 'toss', card: sel }); sel = null; } }));
     }
   } else if (S.phase === 'judge') {
+    var allOpen = S.shown >= S.table.length, last = S.shown ? S.table[S.shown - 1] : null;
     if (judge || !tvMode) {
-      add(el('div', { class: 'status', text: judge ? 'Wähle das beste Meme.' : nameOf(S.judge) + ' entscheidet …' }));
-      if (judge && pick !== null && S.table[pick]) add(big(S.table[pick].url));
-      else if (!judge && zoom && S.table.some(function (c) { return c.url === zoom; })) add(big(zoom));
+      add(el('div', { class: 'status', text: judge
+        ? (allOpen ? 'Alle aufgedeckt. Wähle das beste Meme.' : 'Decke die Memes nacheinander auf (' + S.shown + '/' + S.table.length + ').')
+        : nameOf(S.judge) + (allOpen ? ' entscheidet …' : ' deckt auf (' + S.shown + '/' + S.table.length + ') …') }));
+      // gross: das gewaehlte bzw. angetippte Bild, sonst das zuletzt aufgedeckte
+      var shownBig = null;
+      if (judge && pick !== null && S.table[pick] && S.table[pick].url) shownBig = S.table[pick].url;
+      else if (zoom && S.table.some(function (c) { return c.url === zoom; })) shownBig = zoom;
+      else if (last) shownBig = last.url;
+      if (shownBig) add(big(shownBig));
       var g2 = el('div', { class: 'grid' });
       S.table.forEach(function (c, i) {
-        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : '', null, function () { if (judge) pick = i; else zoom = c.url; render(); }));
+        if (c.hidden) return g2.appendChild(hiddenTile());
+        g2.appendChild(tile(c.url, judge && pick === i ? 'sel' : (!allOpen && i === S.shown - 1 ? 'new' : ''), null, function () {
+          if (judge && allOpen) pick = i; else zoom = c.url;
+          render();
+        }));
       });
       add(g2);
-    } else add(el('div', { class: 'status big', text: nameOf(S.judge) + ' entscheidet – schau auf den Fernseher.' }));
-    if (judge) setBar(el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } }));
+    } else add(el('div', { class: 'status big', text: nameOf(S.judge) + (allOpen ? ' entscheidet' : ' deckt auf') + ' – schau auf den Fernseher.' }));
+    if (judge) setBar(allOpen
+      ? el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } })
+      : el('button', { text: (S.shown ? 'Nächstes' : 'Erstes') + ' Meme aufdecken (' + (S.shown + 1) + '/' + S.table.length + ')', onclick: function () { zoom = null; send({ t: 'flip' }); } }));
   } else {
     var mine = S.winner === S.you;
     if (S.over) add(el('div', { class: 'trophy', text: '🏆' }), el('p', { class: 'center', style: 'font-size:22px;font-weight:800', text: (mine ? 'Du gewinnst' : nameOf(S.winner) + ' gewinnt') + ' das Spiel!' }));
@@ -599,7 +617,7 @@ function tv() {
   }
   var col = el('div', { class: 'tvcol' });
   var over = S.phase === 'result';
-  var line = S.phase === 'play' ? '' : (!over ? ' · ' + nameOf(S.judge) + ' entscheidet …' : (S.over ? ' · 🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : ' · Punkt für ' + nameOf(S.winner) + '!'));
+  var line = S.phase === 'play' ? '' : (!over ? ' · ' + nameOf(S.judge) + (S.shown < S.table.length ? ' deckt auf …' : ' entscheidet …') : (S.over ? ' · 🏆 ' + nameOf(S.winner) + ' gewinnt das Spiel!' : ' · Punkt für ' + nameOf(S.winner) + '!'));
   col.appendChild(el('div', { class: 'tvhead' }, 'Runde ' + S.round + ' · Richter: ', el('span', { text: nameOf(S.judge) }), ' · Ziel: ' + S.set.goal + line));
   col.appendChild(el('div', { class: 'prompt', text: S.caption || '' }));
   var mid = el('div', { class: 'tvmid' });
@@ -610,7 +628,10 @@ function tv() {
   } else {
     var n = S.table.length, cols = n <= 4 ? n : (n <= 10 ? Math.ceil(n / 2) : Math.ceil(n / 3));
     var pics = el('div', { class: 'tvpics', style: 'grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + Math.ceil(n / cols) + ',1fr)' });
-    S.table.forEach(function (c) { pics.appendChild(tile(c.url, c.win ? 'win' : '', over ? (c.win ? '★ ' : '') + c.name : null)); });
+    S.table.forEach(function (c, i) {
+      if (c.hidden) return pics.appendChild(hiddenTile());
+      pics.appendChild(tile(c.url, c.win ? 'win' : (!over && S.shown < S.table.length && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null));
+    });
     mid.appendChild(pics);
   }
   col.appendChild(mid);

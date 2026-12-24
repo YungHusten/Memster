@@ -146,7 +146,10 @@ function view(r, p) {
     tossed: p ? r.tossed.has(p.id) : false, hand_size: HAND,
     hand: p ? p.hand.map((id) => ({ id, url: r.images[id] })) : [],
     played: p ? r.subs.has(p.id) : false,
-    table: open ? r.table.map((s) => {
+    shown: r.shown || 0,
+    table: open ? r.table.map((s, i) => {
+      // noch nicht aufgedeckte Bilder verraten nichts
+      if (r.phase === 'judge' && i >= r.shown) return { hidden: true };
       const o = { url: r.images[s.card] };
       if (r.phase === 'result') { const q = byId(r, s.pid); o.name = q ? q.name : '?'; o.win = s.pid === r.winner; }
       return o;
@@ -249,6 +252,7 @@ function waiting(r) {
 function reveal(r) {
   if (!r.subs.size) return false;
   r.table = shuffle([...r.subs].map(([pid, card]) => ({ pid, card })));
+  r.shown = 0; // der Richter deckt einzeln auf
   r.phase = 'judge';
   return true;
 }
@@ -435,8 +439,13 @@ const H = {
     nextCaption(r);
     push(r);
   },
+  flip(ws, m, r, p) {
+    if (r.phase !== 'judge' || p.id !== r.judge || r.shown >= r.table.length) return;
+    r.shown++;
+    push(r);
+  },
   pick(ws, m, r, p) {
-    if (r.phase !== 'judge' || p.id !== r.judge) return;
+    if (r.phase !== 'judge' || p.id !== r.judge || r.shown < r.table.length) return;
     const s = r.table[m.idx];
     if (!s) return;
     r.winner = s.pid;
