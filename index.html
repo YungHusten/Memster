@@ -60,6 +60,8 @@ body.tv .star{display:none}
 .chips button{flex:none}
 .card.hid{background:var(--panel);color:var(--dim);border:3px dashed var(--line);text-align:center;font-size:22px}
 .card.new{border-color:var(--acc)}
+.tap{border-color:var(--acc) !important;cursor:pointer}
+.tile.tap b,.card.tap{color:var(--acc)}
 .emo{display:flex;gap:6px;margin:8px 0}
 .emo button{flex:1;padding:8px 0;font-size:24px;margin:0}
 .fly{position:fixed;z-index:40;font-size:44px;pointer-events:none;transform:translate(-50%,-50%);animation:fly 1.6s ease-out forwards;text-align:center;line-height:1}
@@ -588,7 +590,11 @@ function sheet() {
 // Eine gelegte Karte: Bild (normale Runde) oder Satz (umgedrehte Runde)
 function entry(c, i, cls, label, onclick) {
   var n;
-  if (c.hidden) n = S.mode === 'text' ? el('div', { class: 'card hid', text: '?' }) : hiddenTile();
+  if (c.hidden) {
+    // verdeckte Karte: der Richter dreht sie per Antippen um
+    n = S.mode === 'text' ? el('div', { class: 'card hid', text: '?' }) : hiddenTile();
+    if (S.phase === 'judge' && S.judge === S.you) { n.className += ' tap'; n.addEventListener('click', function () { focusIdx = null; pick = null; send({ t: 'flip', idx: i }); }); }
+  }
   else if (S.mode === 'text') n = el('div', { class: 'card' + (cls ? ' ' + cls : ''), onclick: onclick || null }, (c.joker ? '🃏 ' : '') + c.text, label ? el('small', { text: label }) : null);
   else n = tile(c.url, cls, (c.joker ? '🃏 ' : '') + (label || '') || null, onclick);
   n.setAttribute('data-i', i);
@@ -684,12 +690,12 @@ function game() {
   } else if (S.phase === 'judge') {
     var allOpen = S.shown >= S.table.length;
     // worauf sich Grossansicht und Reaktionen beziehen: gewaehlte bzw. angetippte Karte, sonst die zuletzt aufgedeckte
-    var fi = S.shown - 1;
+    var fi = S.last;
     if (judge && pick !== null && S.table[pick] && !S.table[pick].hidden) fi = pick;
     else if (focusIdx !== null && S.table[focusIdx] && !S.table[focusIdx].hidden) fi = focusIdx;
     if (judge || !tvMode) {
       add(el('div', { class: 'status', text: judge
-        ? (allOpen ? 'Alles aufgedeckt. Wähle den Sieger.' : 'Decke nacheinander auf (' + S.shown + '/' + S.table.length + ').')
+        ? (allOpen ? 'Alles aufgedeckt. Tippe den Sieger an.' : 'Tippe eine Karte an, um sie für alle umzudrehen (' + S.shown + '/' + S.table.length + ').')
         : nameOf(S.judge) + (allOpen ? ' entscheidet …' : ' deckt auf (' + S.shown + '/' + S.table.length + ') …') }));
       if (!text && fi >= 0) { var bw = big(S.table[fi].url); bw.setAttribute('data-i', fi); add(bw); }
       var g2 = el('div', { class: text ? '' : 'grid' });
@@ -702,9 +708,7 @@ function game() {
       add(g2);
     } else add(el('div', { class: 'status big', text: nameOf(S.judge) + (allOpen ? ' entscheidet' : ' deckt auf') + ' – schau auf den Fernseher.' }));
     if (fi >= 0) add(el('h2', { text: 'Reagieren' }), reactBar(fi));
-    if (judge) setBar(allOpen
-      ? el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } })
-      : el('button', { text: (S.shown ? 'Nächste' : 'Erste') + ' Karte aufdecken (' + (S.shown + 1) + '/' + S.table.length + ')', onclick: function () { focusIdx = null; send({ t: 'flip' }); } }));
+    if (judge && allOpen) setBar(el('button', { text: 'Zum Sieger küren', disabled: pick === null, onclick: function () { send({ t: 'pick', idx: pick }); pick = null; } }));
   } else {
     var mine = S.winner === S.you, wi = -1;
     S.table.forEach(function (c, i) { if (c.win) wi = i; });
@@ -784,13 +788,13 @@ function tv() {
     else mid.appendChild(st);
   } else if (text) {
     var side = el('div', { class: 'tvside' + (S.table.length > 5 ? ' many' : '') });
-    S.table.forEach(function (c, i) { side.appendChild(entry(c, i, c.win ? 'win' : (!over && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null)); });
+    S.table.forEach(function (c, i) { side.appendChild(entry(c, i, c.win ? 'win' : (!over && i === S.last ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null)); });
     mid.appendChild(el('div', { class: 'tvsplit' }, el('div', { class: 'tvimg' }, S.center ? el('img', { src: S.center, referrerpolicy: 'no-referrer', alt: '' }) : null), side));
   } else {
     var n = S.table.length, cols = n <= 4 ? n : (n <= 10 ? Math.ceil(n / 2) : Math.ceil(n / 3));
     var pics = el('div', { class: 'tvpics', style: 'grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + Math.ceil(n / cols) + ',1fr)' });
     S.table.forEach(function (c, i) {
-      pics.appendChild(entry(c, i, c.win ? 'win' : (!over && S.shown < S.table.length && i === S.shown - 1 ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null));
+      pics.appendChild(entry(c, i, c.win ? 'win' : (!over && S.shown < S.table.length && i === S.last ? 'new' : ''), over ? (c.win ? '★ ' : '') + c.name : null));
     });
     mid.appendChild(pics);
   }

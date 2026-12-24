@@ -128,7 +128,7 @@ function makeRoom() {
     imgSet: new Set(), imgQueue: [], imgDiscard: [],
     cards: [], deck: [], discard: [],
     round: 0, judge: null, caption: null, tossed: new Set(), subs: new Map(), table: [], winner: null, over: false,
-    mode: 'img', center: null, jokers: new Set(), shown: 0, history: [], titles: null,
+    mode: 'img', center: null, jokers: new Set(), shown: 0, open: new Set(), last: -1, history: [], titles: null,
     force: null, lastText: false, special: null, steal: new Map(), streakPid: null, streakN: 0, timerH: null, deadline: 0,
     idle: Date.now(),
   };
@@ -180,10 +180,10 @@ function view(r, p) {
     joker: p ? !!p.joker : false, jokerSet: p ? r.jokers.has(p.id) : false,
     finale: p ? r.phase !== 'lobby' && handSize(r, p) < HAND : false,
     sentences: p ? p.sentences : [],
-    shown: r.shown || 0,
+    shown: r.open.size, last: r.last,
     table: open ? r.table.map((s, i) => {
       // noch nicht aufgedeckte Karten verraten nichts
-      if (r.phase === 'judge' && i >= r.shown) return { hidden: true };
+      if (r.phase === 'judge' && !r.open.has(i)) return { hidden: true };
       const o = text ? { text: s.card } : { url: r.images[s.card] };
       if (r.jokers.has(s.pid)) o.joker = true;
       if (r.phase === 'result') { const q = byId(r, s.pid); o.name = q ? q.name : '?'; o.win = s.pid === r.winner; }
@@ -340,7 +340,7 @@ function reveal(r) {
   if (!r.subs.size) return false;
   clearTimer(r);
   r.table = shuffle([...r.subs].map(([pid, card]) => ({ pid, card })));
-  r.shown = 0; // der Richter deckt einzeln auf
+  r.open = new Set(); r.last = -1; // der Richter deckt einzeln auf, in beliebiger Reihenfolge
   r.phase = 'judge';
   return true;
 }
@@ -602,15 +602,16 @@ const H = {
     send(ws, { t: 'info', msg: 'Die nächste Runde wird ' + names[m.kind] + '.' });
   },
   flip(ws, m, r, p) {
-    if (r.phase !== 'judge' || p.id !== r.judge || r.shown >= r.table.length) return;
-    r.shown++;
+    if (r.phase !== 'judge' || p.id !== r.judge) return;
+    if (!Number.isInteger(m.idx) || !r.table[m.idx] || r.open.has(m.idx)) return;
+    r.open.add(m.idx); r.last = m.idx;
     push(r);
   },
   // Reaktionen auf aufgedeckte Karten: fliegen bei allen und am Fernseher ueber das Bild
   react(ws, m, r, p) {
     if (r.phase !== 'judge' && r.phase !== 'result') return;
     const s = Number.isInteger(m.idx) ? r.table[m.idx] : null;
-    if (!s || (r.phase === 'judge' && m.idx >= r.shown) || !EMOJI.includes(m.e)) return;
+    if (!s || (r.phase === 'judge' && !r.open.has(m.idx)) || !EMOJI.includes(m.e)) return;
     const now = Date.now();
     if (now - (p.lastReact || 0) < 300) return;
     p.lastReact = now;
@@ -620,7 +621,7 @@ const H = {
     bcast(r, { t: 'react', idx: m.idx, e: m.e, name: p.name });
   },
   pick(ws, m, r, p) {
-    if (r.phase !== 'judge' || p.id !== r.judge || r.shown < r.table.length) return;
+    if (r.phase !== 'judge' || p.id !== r.judge || r.open.size < r.table.length) return;
     const s = r.table[m.idx];
     if (!s) return;
     r.winner = s.pid;
