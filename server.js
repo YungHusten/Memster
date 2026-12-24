@@ -62,6 +62,8 @@ async function fetchReddit(r, sub, want) {
         const j = await getJson(`https://www.reddit.com/r/${sub}/${LISTS[i][0]}.json?limit=100&raw_json=1&t=${LISTS[i][1]}&after=${r.cursors[key] || ''}`);
         for (const c of j.data.children) {
           const d = c.data;
+          // Beitraege, die nur nach einer Vorlage fragen, sind selbst fertige Memes: auslassen
+          if (/request|anfrage/i.test((d.link_flair_text || '') + ' ' + (d.title || ''))) continue;
           if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '') && !r.imgSet.has(d.url)) out.push(d.url);
         }
         r.cursors[key] = j.data.after || null;

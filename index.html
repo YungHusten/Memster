@@ -95,7 +95,8 @@ body.tv .status{font-size:3vh;padding:1.6vh 1.4vw;margin:1vh 0}
 var LS = 'memster-seat', LSTV = 'memster-tv';
 var ws = null, S = null, sel = null, pick = null, busy = false, queue = [], toastT = null;
 var menu = false, page = null, zoom = null, gal = null, menuImgs = false;
-var subVal = 'memes+ich_iel', wantVal = 100, seenUrls = {}, cursors = {};
+var SUB_BLANK = 'MemeTemplatesOfficial+blankmemetemplates', SUB_DONE = 'memes+ich_iel';
+var subVal = SUB_BLANK, wantVal = 100, seenUrls = {}, cursors = {};
 var favs = [];
 try { favs = JSON.parse(localStorage.getItem('memster-fav') || '[]'); } catch (e) {}
 function isFav(u) { return favs.indexOf(u) >= 0; }
@@ -189,6 +190,7 @@ function loadReddit(sub, want) {
     return getJson('https://www.reddit.com/r/' + sub + '/' + LISTS[i][0] + '.json?limit=100&raw_json=1&t=' + LISTS[i][1] + '&after=' + (cursors[key] || '')).then(function (j) {
       j.data.children.forEach(function (c) {
         var d = c.data;
+        if (/request|anfrage/i.test((d.link_flair_text || '') + ' ' + (d.title || ''))) return;
         if (!d.over_18 && !d.stickied && /\.(jpe?g|png|webp)$/i.test(d.url || '') && !seenUrls[d.url]) { seenUrls[d.url] = 1; out.push(d.url); }
       });
       cursors[key] = j.data.after || null;
@@ -253,7 +255,10 @@ function imagePanel() {
   [100, 300, 600].forEach(function (n) { want.appendChild(el('option', { value: n, selected: n === wantVal, text: n + ' Bilder' })); });
   return el('div', { class: 'panel' },
     el('button', { text: busy ? 'Lade …' : 'Meme-Vorlagen von Imgflip laden', disabled: busy, onclick: loadImgflip }),
-    el('p', { class: 'dim small', text: 'Reddit: Subreddits mit + verbinden. Jeder Klick holt neue, zufällig gemischte Bilder – so oft du willst. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
+    el('p', { class: 'dim small', text: 'Reddit: Vorauswahl antippen oder eigene Subreddits eintragen (mit + verbinden). Jeder Klick holt neue, zufällig gemischte Bilder – so oft du willst. Nicht jugendfreie Beiträge werden ausgefiltert.' }),
+    el('div', { class: 'row' },
+      el('button', { class: 'sec mini' + (subVal === SUB_BLANK ? ' on' : ''), text: 'Leere Vorlagen', onclick: function () { subVal = SUB_BLANK; render(); } }),
+      el('button', { class: 'sec mini' + (subVal === SUB_DONE ? ' on' : ''), text: 'Fertige Memes', onclick: function () { subVal = SUB_DONE; render(); } })),
     el('div', { class: 'row' }, sub, want),
     el('button', { class: 'sec', text: busy ? 'Lade …' : 'Zufällige Reddit-Memes nachladen', disabled: busy, onclick: function () { loadReddit(subVal, wantVal); } }),
     favs.length ? el('button', { class: 'sec', text: 'Meine ' + favs.length + ' Favoriten dazuladen', onclick: function () { send({ t: 'addImages', source: 'Favoriten', urls: favs }); } }) : null,
